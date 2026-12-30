@@ -1,0 +1,89 @@
+/*
+SonicMorph — Sound-Reactive Visual Screen for OBS Studio 33+
+Copyright (C) 2026 der12300
+Licensed under GPL-2.0-or-later.
+
+Strict HLSL SM 4.0 (vs_4_0 / ps_4_0) ping-pong feedback trail shader.
+Applies gentle zoom + swirl motion with energy-conserving tone control
+so trails look silky and never blow out to solid white.
+*/
+
+uniform float4x4 ViewProj;
+uniform texture2d current_tex;
+uniform texture2d prev_tex;
+uniform float4 feedback_params; // x=feedbackStrength, y=bass, z=beatPulse, w=elapsedSec
+uniform float2 resolution;
+
+sampler_state fb_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSMain(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv  = v_in.uv;
+	return v_out;
+}
+
+float4 PSMain(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float strength = clamp(feedback_params.x, 0.0, 0.88);
+	float bass = feedback_params.y;
+	float beat = feedback_params.z;
+	float t = feedback_params.w;
+
+	float aspect = resolution.x / max(resolution.y, 1.0);
+	float2 centered = (uv - 0.5) * float2(aspect, 1.0);
+
+	// Gentle audio-reactive zoom-in and slow swirl for previous frame
+	float zoom = 1.0 - (0.0045 + bass * 0.0075 + beat * 0.0055);
+	float swirl = sin(t * 0.35) * 0.0045 + beat * 0.0028;
+	float c = cos(swirl);
+	float s = sin(swirl);
+	float2 rotated = float2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) * zoom;
+	float2 prevUv = rotated / float2(aspect, 1.0) + 0.5;
+
+	float4 curr = current_tex.Sample(fb_sampler, uv);
+	float4 prev = prev_tex.Sample(fb_sampler, saturate(prevUv));
+
+	// Edge fade mask so clamped border pixels never smear inward
+	float2 edgeDist = min(prevUv, 1.0 - prevUv);
+	float edgeMask = smoothstep(0.0, 0.015, min(edgeDist.x, edgeDist.y));
+	prev *= edgeMask;
+
+	// Energy-conserving decay prevents runaway accumulation or whiteout
+	prev.rgb *= 0.962;
+	prev.a *= 0.975;
+
+	float3 blended = lerp(curr.rgb, prev.rgb, strength * 0.84);
+	float3 peakTrail = max(curr.rgb, prev.rgb * (strength * 0.92));
+	float3 outRgb = lerp(blended, peakTrail, 0.28);
+
+	// Soft highlight compression keeps neon saturation intact
+	float luma = dot(outRgb, float3(0.2126, 0.7152, 0.0722));
+	if (luma > 1.05) {
+		float compressed = 1.05 + (luma - 1.05) / (1.0 + (luma - 1.05) * 1.35);
+		outRgb *= (compressed / max(luma, 0.0001));
+	}
+
+	float outAlpha = saturate(max(curr.a, prev.a * strength * 0.92));
+	return float4(max(outRgb, 0.0), outAlpha);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSMain(v_in);
+		pixel_shader  = PSMain(v_in);
+	}
+}

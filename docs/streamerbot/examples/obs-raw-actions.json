@@ -1,0 +1,235 @@
+{
+  "_readme": "Copy any single action object below into Streamer.bot -> Add Sub-Action -> OBS Studio -> Raw. Omit 'sourceName' to automatically target your active/first SonicMorph source.",
+  "actions": {
+    "channelPoint_HypeTunnel": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetPreset",
+        "requestData": {
+          "preset": "Hype Tunnel"
+        }
+      }
+    },
+    "channelPoint_ChillAurora": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetPreset",
+        "requestData": {
+          "preset": "Chill Aurora"
+        }
+      }
+    },
+    "channelPoint_RandomizeLook": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "Randomize",
+        "requestData": {}
+      }
+    },
+    "raidOrSub_ShockwaveBurst": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "TriggerBurst",
+        "requestData": {
+          "effect": "shockwave",
+          "color": "#00F5FF",
+          "intensity": 1.5,
+          "durationMs": 1000
+        }
+      }
+    },
+    "raidOrSub_LogoSpinCelebration": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "TriggerBurst",
+        "requestData": {
+          "effect": "logo_spin",
+          "color": "#FFE600",
+          "intensity": 1.35,
+          "durationMs": 1100
+        }
+      }
+    },
+    "alert_PaletteShiftBurst": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "TriggerBurst",
+        "requestData": {
+          "effect": "palette_shift",
+          "intensity": 1.2,
+          "durationMs": 900
+        }
+      }
+    },
+    "chatCommand_SetColorsDynamic": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetColors",
+        "requestData": {
+          "primary": "%primaryColor%",
+          "secondary": "%secondaryColor%",
+          "accent": "#FFE600",
+          "autoHueDrift": false
+        }
+      }
+    },
+    "chatCommand_SetPalette": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetPalette",
+        "requestData": {
+          "palette": "sunset_vapor",
+          "autoHueDrift": true
+        }
+      }
+    },
+    "chatCommand_SetMode": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetMode",
+        "requestData": {
+          "mode": "kaleidoscope_mandala",
+          "transitionMs": 2000
+        }
+      }
+    },
+    "chatCommand_NextMode": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "NextMode",
+        "requestData": {
+          "transitionMs": 1800
+        }
+      }
+    },
+    "toggle_AutoMorph": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetAutoMorph",
+        "requestData": {
+          "enabled": true,
+          "intervalSec": 20,
+          "transitionSec": 2.5
+        }
+      }
+    },
+    "swapLogo_CustomPng": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetLogo",
+        "requestData": {
+          "path": "C:/StreamAssets/Logos/channel-logo.png",
+          "scale": 0.42,
+          "opacity": 1.0,
+          "reactMode": "pulse_and_glow",
+          "blendMode": "normal",
+          "glow": 0.85
+        }
+      }
+    },
+    "clearLogo_FallbackToShape": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "ClearLogo",
+        "requestData": {}
+      }
+    },
+    "setShape_HexagonOverlay": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetShape",
+        "requestData": {
+          "mode": "always_behind_logo",
+          "type": "hexagon",
+          "scale": 0.48,
+          "glow": 1.1
+        }
+      }
+    },
+    "setReactivity_HighEnergyGameSafe": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "SetReactivity",
+        "requestData": {
+          "sensitivity": 1.5,
+          "bassBoost": 1.6,
+          "smoothing": 0.55,
+          "motionSpeed": 1.25,
+          "rtxLowLoadMode": false
+        }
+      }
+    },
+    "queryState_GetState": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "GetState",
+        "requestData": {}
+      }
+    },
+    "listAllPresets_ListPresets": {
+      "requestType": "CallVendorRequest",
+      "requestData": {
+        "vendorName": "obs-sonicmorph",
+        "requestType": "ListPresets",
+        "requestData": {}
+      }
+    },
+    "batch_RaidCelebration": {
+      "haltOnFailure": false,
+      "executionType": 0,
+      "requests": [
+        {
+          "requestType": "CallVendorRequest",
+          "requestData": {
+            "vendorName": "obs-sonicmorph",
+            "requestType": "SetPreset",
+            "requestData": {
+              "preset": "Hype Tunnel"
+            }
+          }
+        },
+        {
+          "requestType": "CallVendorRequest",
+          "requestData": {
+            "vendorName": "obs-sonicmorph",
+            "requestType": "TriggerBurst",
+            "requestData": {
+              "effect": "shockwave",
+              "color": "#FFE600",
+              "intensity": 1.6,
+              "durationMs": 1200
+            }
+          }
+        },
+        {
+          "requestType": "CallVendorRequest",
+          "requestData": {
+            "vendorName": "obs-sonicmorph",
+            "requestType": "TriggerBurst",
+            "requestData": {
+              "effect": "logo_spin",
+              "intensity": 1.3,
+              "durationMs": 1000
+            }
+          }
+        }
+      ]
+    }
+  }
+}

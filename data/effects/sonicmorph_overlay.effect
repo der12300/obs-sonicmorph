@@ -1,0 +1,371 @@
+/*
+SonicMorph — Sound-Reactive Visual Screen for OBS Studio 33+
+Copyright (C) 2026 der12300
+Licensed under GPL-2.0-or-later.
+
+Strict HLSL SM 4.0 (vs_4_0 / ps_4_0) native-resolution overlay shader.
+Composites 7 crisp analytical SDF procedural shapes and custom PNG logos
+(with 4-tap neon rim glow, 6 audio-reactive modes, and 3 blend modes)
+over the base visual canvas with premultiplied alpha preservation.
+*/
+
+#define SM_PI  3.14159265
+#define SM_TAU 6.28318530
+
+uniform float4x4 ViewProj;
+uniform texture2d base_tex;
+uniform texture2d logo_tex;
+uniform texture2d audio_tex;
+uniform float2 resolution;
+uniform float4 logo_params;     // x=hasLogo, y=scale, z=opacity, w=glowIntensity
+uniform float4 logo_transform;  // x=offsetX, y=offsetY, z=aspectRatio, w=spinRad
+uniform float4 logo_modes;      // x=reactMode, y=blendMode, z=bass, w=beatPulse
+uniform float4 shape_params;    // x=showShape, y=shapeType, z=shapeScale, w=shapeGlow
+uniform float4 time_audio;      // x=elapsedSec, y=mid, z=high, w=rms
+uniform float4 color_primary;
+uniform float4 color_secondary;
+uniform float4 color_accent;
+
+sampler_state clamp_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSMain(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv  = v_in.uv;
+	return v_out;
+}
+
+float2 smRot2(float2 p, float a)
+{
+	float c = cos(a);
+	float s = sin(a);
+	return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+/* Analytical 2D SDF primitives (strict SM 4.0) */
+float sdHexagon(float2 p, float r)
+{
+	float3 k = float3(-0.86602540, 0.5, 0.57735027);
+	p = abs(p);
+	p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
+	p -= float2(clamp(p.x, -k.z * r, k.z * r), r);
+	return length(p) * sign(p.y);
+}
+
+float sdDiamond(float2 p, float r)
+{
+	float2 q = abs(p);
+	return (q.x + q.y - r) * 0.70710678;
+}
+
+float sdEquilateralTriangle(float2 p, float r)
+{
+	float k = 1.73205081;
+	p.x = abs(p.x) - r;
+	p.y = p.y + r / k;
+	if (p.x + k * p.y > 0.0) {
+		p = float2(p.x - k * p.y, -k * p.x - p.y) * 0.5;
+	}
+	p.x -= clamp(p.x, -2.0 * r, 0.0);
+	return -length(p) * sign(p.y);
+}
+
+float sdStar8(float2 p, float rInner, float rOuter)
+{
+	float r = length(p);
+	float a = atan2(p.y, p.x);
+	float wave = 0.5 + 0.5 * cos(a * 8.0);
+	float rad = lerp(rInner, rOuter, pow(wave, 1.65));
+	return r - rad;
+}
+
+float4 sampleLogoBounds(float2 uv)
+{
+	float4 s = logo_tex.Sample(clamp_sampler, saturate(uv));
+	float mask = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) ? 1.0 : 0.0;
+	return s * mask;
+}
+
+/* Renders procedural neon shape; returns premultiplied (rgb, alpha) emission */
+float4 evalProceduralShape(float2 p, float2 center, float px)
+{
+	int shapeType = int(floor(shape_params.y + 0.5));
+	float bass = logo_modes.z;
+	float beat = logo_modes.w;
+	float t = time_audio.x;
+	float mid = time_audio.y;
+	float high = time_audio.z;
+	float rms = time_audio.w;
+	float glowIntensity = max(shape_params.w, 0.0);
+
+	float sScale = max(shape_params.z, 0.05) * (1.0 + bass * 0.13 + beat * 0.11);
+	float2 sp = (p - center) / sScale;
+	float aa = max(px / sScale, 0.002);
+
+	float r = length(sp);
+	float ang = atan2(sp.y, sp.x);
+	float angNorm = abs(ang) / SM_PI;
+
+	float3 gradCol = lerp(color_primary.rgb, color_secondary.rgb, 0.5 + 0.5 * sin(ang * 2.0 + t * 0.8));
+	float3 accentMix = lerp(gradCol, color_accent.rgb, saturate(beat * 0.65 + high * 0.35));
+
+	float3 shapeRgb = float3(0.0, 0.0, 0.0);
+	float shapeAlpha = 0.0;
+
+	if (shapeType == 0) {
+		// 0: WaveformRing — live audio waveform ring + spectrum petal halo
+		float waveVal = audio_tex.Sample(clamp_sampler, float2(saturate(angNorm), 0.75)).r;
+		float specVal = audio_tex.Sample(clamp_sampler, float2(saturate(angNorm * 0.85 + 0.02), 0.25)).r;
+
+		float targetR = 0.78 + waveVal * (0.18 + rms * 0.22);
+		float dMain = abs(r - targetR);
+		float core = 1.0 - smoothstep(0.018, 0.018 + aa * 2.5, dMain);
+		float halo = exp(-dMain * 14.0) * glowIntensity * (0.45 + beat * 0.45);
+
+		float outerR = 0.86 + specVal * 0.26;
+		float dSpec = abs(r - outerR);
+		float specGlow = exp(-dSpec * 18.0) * (0.35 + specVal * 0.85) * glowIntensity;
+
+		shapeRgb = accentMix * (core * 1.25 + halo) + color_secondary.rgb * specGlow;
+		shapeAlpha = saturate(core + (halo + specGlow) * 0.55);
+	} else if (shapeType == 1) {
+		// 1: Ring — concentric dual neon rings with orbiting energy arcs
+		float d1 = abs(r - 0.82);
+		float d2 = abs(r - (0.64 - beat * 0.04));
+		float core1 = 1.0 - smoothstep(0.020, 0.020 + aa * 2.5, d1);
+		float arcMask = smoothstep(-0.1, 0.45, sin(ang * 3.0 + t * 1.4));
+		float core2 = (1.0 - smoothstep(0.014, 0.014 + aa * 2.5, d2)) * (0.45 + 0.55 * arcMask);
+		float glow = (exp(-d1 * 13.0) + exp(-d2 * 15.0) * 0.75) * glowIntensity * (0.42 + bass * 0.4 + beat * 0.4);
+
+		shapeRgb = gradCol * (core1 * 1.2 + glow) + color_accent.rgb * core2 * 1.15;
+		shapeAlpha = saturate(max(core1, core2) + glow * 0.5);
+	} else if (shapeType == 2) {
+		// 2: Hexagon — rotating crisp double hexagon frame
+		float2 rp = smRot2(sp, t * 0.24 + beat * 0.08);
+		float dOuter = abs(sdHexagon(rp, 0.78) - 0.02);
+		float dInner = abs(sdHexagon(smRot2(sp, -t * 0.18), 0.58));
+		float core1 = 1.0 - smoothstep(0.022, 0.022 + aa * 2.5, dOuter);
+		float core2 = 1.0 - smoothstep(0.012, 0.012 + aa * 2.5, dInner);
+		float glow = (exp(-dOuter * 12.0) + exp(-dInner * 15.0) * 0.55) * glowIntensity * (0.42 + mid * 0.45 + beat * 0.45);
+
+		shapeRgb = gradCol * (core1 * 1.2 + glow) + color_accent.rgb * core2 * 0.95;
+		shapeAlpha = saturate(max(core1, core2) + glow * 0.5);
+	} else if (shapeType == 3) {
+		// 3: Diamond — nested crystal rhombus frames with beat flare
+		float2 rp1 = smRot2(sp, sin(t * 0.5) * 0.12);
+		float2 rp2 = smRot2(sp, SM_PI * 0.25 + t * 0.22);
+		float d1 = abs(sdDiamond(rp1, 0.95));
+		float d2 = abs(sdDiamond(rp2, 0.72 + beat * 0.06));
+		float core1 = 1.0 - smoothstep(0.022, 0.022 + aa * 2.5, d1);
+		float core2 = 1.0 - smoothstep(0.014, 0.014 + aa * 2.5, d2);
+		float glow = (exp(-d1 * 12.0) + exp(-d2 * 14.0) * 0.65) * glowIntensity * (0.45 + bass * 0.4 + beat * 0.5);
+
+		shapeRgb = accentMix * (core1 * 1.2 + glow) + color_secondary.rgb * core2 * 1.0;
+		shapeAlpha = saturate(max(core1, core2) + glow * 0.5);
+	} else if (shapeType == 4) {
+		// 4: Starburst — audio-reactive 8-point star expanding on beats
+		float2 rp = smRot2(sp, t * 0.28);
+		float rInner = 0.46 + mid * 0.07;
+		float rOuter = 0.88 + bass * 0.16 + beat * 0.14;
+		float dStar = abs(sdStar8(rp, rInner, rOuter));
+		float core = 1.0 - smoothstep(0.022, 0.022 + aa * 2.8, dStar);
+		float glow = exp(-dStar * 11.0) * glowIntensity * (0.48 + beat * 0.55);
+		float centerPulse = exp(-r * 5.2) * glowIntensity * (0.28 + beat * 0.45);
+
+		shapeRgb = accentMix * (core * 1.25 + glow) + color_accent.rgb * centerPulse;
+		shapeAlpha = saturate(core + (glow + centerPulse) * 0.55);
+	} else if (shapeType == 5) {
+		// 5: TrianglePrism — rotating equilateral triangle with chromatic RGB prism echoes
+		float a = t * 0.26;
+		float2 rp0 = smRot2(sp, a);
+		float2 rp1 = smRot2(sp, a + 0.08 + beat * 0.06);
+		float2 rp2 = smRot2(sp, a - 0.08 - beat * 0.06);
+		float d0 = abs(sdEquilateralTriangle(rp0, 0.82));
+		float d1 = abs(sdEquilateralTriangle(rp1, 0.78));
+		float d2 = abs(sdEquilateralTriangle(rp2, 0.86));
+
+		float c0 = 1.0 - smoothstep(0.020, 0.020 + aa * 2.5, d0);
+		float c1 = 1.0 - smoothstep(0.014, 0.014 + aa * 2.5, d1);
+		float c2 = 1.0 - smoothstep(0.014, 0.014 + aa * 2.5, d2);
+		float g0 = exp(-d0 * 12.0) * glowIntensity * (0.42 + beat * 0.45);
+
+		shapeRgb = color_primary.rgb * (c0 * 1.15 + g0)
+			+ color_secondary.rgb * (c1 * 0.95 + exp(-d1 * 14.0) * glowIntensity * 0.3)
+			+ color_accent.rgb * (c2 * 0.85 + exp(-d2 * 14.0) * glowIntensity * 0.25);
+		shapeAlpha = saturate(max(c0, max(c1, c2)) + g0 * 0.55);
+	} else {
+		// 6: DoubleOrbit — twin tilted elliptical rings with orbiting neon satellites
+		float2 op1 = smRot2(sp, 0.52 + t * 0.30);
+		float2 op2 = smRot2(sp, -0.52 - t * 0.24);
+		float2 e1 = float2(op1.x * 1.0, op1.y * 2.15);
+		float2 e2 = float2(op2.x * 1.0, op2.y * 2.15);
+		float d1 = abs(length(e1) - 0.86) * 0.65;
+		float d2 = abs(length(e2) - 0.86) * 0.65;
+
+		float c1 = 1.0 - smoothstep(0.018, 0.018 + aa * 2.5, d1);
+		float c2 = 1.0 - smoothstep(0.018, 0.018 + aa * 2.5, d2);
+		float gOrbit = (exp(-d1 * 14.0) + exp(-d2 * 14.0)) * glowIntensity * (0.38 + mid * 0.35 + beat * 0.4);
+
+		// Two orbiting energy nodes along the ellipses
+		float orbA1 = t * (1.6 + rms * 0.8);
+		float orbA2 = -t * (1.35 + rms * 0.7) + 1.5;
+		float2 sat1 = float2(cos(orbA1) * 0.86, sin(orbA1) * (0.86 / 2.15));
+		float2 sat2 = float2(cos(orbA2) * 0.86, sin(orbA2) * (0.86 / 2.15));
+		float node1 = exp(-length(op1 - sat1) * 14.0) * (0.9 + beat * 0.7);
+		float node2 = exp(-length(op2 - sat2) * 14.0) * (0.9 + beat * 0.7);
+
+		shapeRgb = color_primary.rgb * (c1 * 1.15 + gOrbit * 0.6)
+			+ color_secondary.rgb * (c2 * 1.15 + gOrbit * 0.6)
+			+ color_accent.rgb * (node1 + node2);
+		shapeAlpha = saturate(max(c1, c2) + (gOrbit + node1 + node2) * 0.5);
+	}
+
+	return float4(max(shapeRgb, 0.0), saturate(shapeAlpha));
+}
+
+float4 PSMain(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float aspect = resolution.x / max(resolution.y, 1.0);
+	float px = 2.0 / max(resolution.y, 1.0);
+	float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+
+	float4 base = base_tex.Sample(clamp_sampler, uv);
+	float3 outRgb = base.rgb;
+	float outAlpha = base.a;
+
+	float2 center = float2(logo_transform.x * 2.0 * aspect, logo_transform.y * 2.0);
+
+	// 1) Optional procedural SDF shape layer (behind logo or standalone fallback)
+	if (shape_params.x > 0.5) {
+		float4 shp = evalProceduralShape(p, center, px);
+		outRgb += shp.rgb;
+		outAlpha = saturate(outAlpha + shp.a * (1.0 - outAlpha));
+	}
+
+	// 2) Optional custom PNG logo layer (always rendered at full native resolution)
+	if (logo_params.x > 0.5) {
+		float logoScale = max(logo_params.y, 0.02);
+		float logoOpacity = saturate(logo_params.z);
+		float glowIntensity = max(logo_params.w, 0.0);
+		float logoAspect = max(logo_transform.z, 0.05);
+		float spinRad = logo_transform.w;
+
+		int reactMode = int(floor(logo_modes.x + 0.5));
+		int blendMode = int(floor(logo_modes.y + 0.5));
+		float bass = logo_modes.z;
+		float beat = logo_modes.w;
+		float t = time_audio.x;
+
+		float2 reactOffset = float2(0.0, 0.0);
+		float scaleX = logoScale;
+		float scaleY = logoScale;
+		float angle = spinRad;
+		float reactiveGlowBoost = 1.0;
+
+		if (reactMode == 0) {
+			// PulseAndGlow
+			float pulse = 1.0 + bass * 0.14 + beat * 0.12;
+			scaleX *= pulse;
+			scaleY *= pulse;
+			reactiveGlowBoost = 0.85 + bass * 0.75 + beat * 0.95;
+		} else if (reactMode == 1) {
+			// PulseOnly
+			float pulse = 1.0 + bass * 0.16 + beat * 0.13;
+			scaleX *= pulse;
+			scaleY *= pulse;
+			reactiveGlowBoost = 0.45;
+		} else if (reactMode == 2) {
+			// FloatOrbit
+			reactOffset = float2(sin(t * 0.85) * 0.055, cos(t * 1.15) * 0.042);
+			float pulse = 1.0 + bass * 0.07 + beat * 0.05;
+			scaleX *= pulse;
+			scaleY *= pulse;
+			angle += sin(t * 0.65) * 0.05;
+			reactiveGlowBoost = 0.75 + bass * 0.45 + beat * 0.55;
+		} else if (reactMode == 3) {
+			// BeatBounce (upward bounce + subtle squash/stretch)
+			reactOffset.y -= beat * 0.095;
+			scaleX *= (1.0 + beat * 0.09 + bass * 0.05);
+			scaleY *= (1.0 - beat * 0.04 + bass * 0.05);
+			reactiveGlowBoost = 0.80 + beat * 1.10;
+		} else if (reactMode == 4) {
+			// BeatSpin
+			float pulse = 1.0 + bass * 0.10 + beat * 0.08;
+			scaleX *= pulse;
+			scaleY *= pulse;
+			angle += sin(t * 0.85) * 0.12 + beat * 0.36;
+			reactiveGlowBoost = 0.85 + beat * 0.90;
+		} else {
+			// 5: Static (respects manual spinRad burst only)
+			reactiveGlowBoost = 0.55;
+		}
+
+		// Preserve PNG aspect ratio cleanly while keeping scale proportional to canvas height
+		float normW = (logoAspect >= 1.0) ? 1.0 : logoAspect;
+		float normH = (logoAspect >= 1.0) ? (1.0 / logoAspect) : 1.0;
+
+		float2 lp = smRot2(p - (center + reactOffset), -angle);
+		float2 logoUv = lp / float2(max(scaleX * normW, 0.001), max(scaleY * normH, 0.001)) * 0.5 + 0.5;
+
+		// Unconditional sample inside uniform branch avoids SM 4.0 gradient warnings
+		float4 logoSample = sampleLogoBounds(logoUv);
+
+		// 4-tap lightweight alpha-derived neon rim glow
+		if (glowIntensity > 0.001) {
+			float tapDist = 0.018 + beat * 0.012;
+			float a0 = sampleLogoBounds(logoUv + float2( tapDist,  tapDist)).a;
+			float a1 = sampleLogoBounds(logoUv + float2(-tapDist,  tapDist)).a;
+			float a2 = sampleLogoBounds(logoUv + float2( tapDist, -tapDist)).a;
+			float a3 = sampleLogoBounds(logoUv + float2(-tapDist, -tapDist)).a;
+			float haloAlpha = 0.25 * (a0 + a1 + a2 + a3);
+
+			float rim = saturate(haloAlpha - logoSample.a * 0.52);
+			float glowAmt = rim * glowIntensity * reactiveGlowBoost * logoOpacity;
+			float3 rimCol = lerp(color_primary.rgb, color_secondary.rgb, 0.5 + 0.5 * sin(t * 0.9 + uv.x * 2.5));
+			rimCol = lerp(rimCol, color_accent.rgb, saturate(beat * 0.6));
+
+			outRgb += rimCol * glowAmt * 1.15;
+			outAlpha = saturate(outAlpha + glowAmt * 0.65 * (1.0 - outAlpha));
+		}
+
+		// Premultiplied logo compositing (logo_tex loaded with GS_IMAGE_ALPHA_PREMULTIPLY_SRGB)
+		float logoA = saturate(logoSample.a * logoOpacity);
+		float3 logoPremul = logoSample.rgb * logoOpacity;
+
+		if (blendMode == 1) {
+			// Additive
+			outRgb = outRgb + logoPremul;
+			outAlpha = saturate(outAlpha + logoA * (1.0 - outAlpha));
+		} else if (blendMode == 2) {
+			// Screen (premultiplied-safe)
+			outRgb = outRgb + logoPremul - outRgb * logoPremul;
+			outAlpha = logoA + outAlpha * (1.0 - logoA);
+		} else {
+			// Normal (Porter-Duff SrcOver)
+			outRgb = logoPremul + outRgb * (1.0 - logoA);
+			outAlpha = logoA + outAlpha * (1.0 - logoA);
+		}
+	}
+
+	return float4(max(outRgb, 0.0), saturate(outAlpha));
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSMain(v_in);
+		pixel_shader  = PSMain(v_in);
+	}
+}

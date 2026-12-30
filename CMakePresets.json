@@ -1,0 +1,187 @@
+{
+  "version": 8,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "template",
+      "hidden": true,
+      "cacheVariables": {
+        "ENABLE_FRONTEND_API": true,
+        "ENABLE_QT": true,
+        "BUILD_OBS_PLUGIN": true,
+        "BUILD_TESTS": true
+      }
+    },
+    {
+      "name": "windows-x64",
+      "displayName": "Windows x64 (VS 2026 / OBS 33+)",
+      "description": "Configure SonicMorph OBS Studio 33+ plugin and C++17 unit tests on Windows x64 using Visual Studio 2026",
+      "inherits": "template",
+      "binaryDir": "${sourceDir}/build_x64",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64,version=10.0.26100",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "ENABLE_FRONTEND_API": true,
+        "ENABLE_QT": true,
+        "BUILD_OBS_PLUGIN": true,
+        "BUILD_TESTS": true,
+        "CMAKE_COMPILE_WARNING_AS_ERROR": false
+      }
+    },
+    {
+      "name": "windows-ci-x64",
+      "displayName": "Windows x64 CI (VS 2026 / Warnings as Errors)",
+      "description": "CI configuration for SonicMorph on Windows x64 with warnings treated as errors",
+      "inherits": "windows-x64",
+      "cacheVariables": {
+        "CMAKE_COMPILE_WARNING_AS_ERROR": true
+      }
+    },
+    {
+      "name": "windows-vs2022-x64",
+      "displayName": "Windows x64 (VS 2022 Local Dev)",
+      "description": "Convenience preset for local Windows developers using Visual Studio 2022",
+      "inherits": "template",
+      "binaryDir": "${sourceDir}/build_x64",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "ENABLE_FRONTEND_API": true,
+        "ENABLE_QT": true,
+        "BUILD_OBS_PLUGIN": true,
+        "BUILD_TESTS": true,
+        "CMAKE_COMPILE_WARNING_AS_ERROR": false
+      }
+    },
+    {
+      "name": "linux-core-tests",
+      "displayName": "Linux Core Unit Tests",
+      "description": "Build and test pure C++17 core DSP, MorphDirector, and SettingsModel on Linux without OBS/Qt",
+      "binaryDir": "${sourceDir}/build_core_tests",
+      "generator": "Unix Makefiles",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "BUILD_OBS_PLUGIN": false,
+        "BUILD_TESTS": true,
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_COMPILE_WARNING_AS_ERROR": true
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-x64",
+      "displayName": "Windows x64 (RelWithDebInfo)",
+      "configurePreset": "windows-x64",
+      "configuration": "RelWithDebInfo",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-ci-x64",
+      "displayName": "Windows x64 CI (RelWithDebInfo)",
+      "configurePreset": "windows-ci-x64",
+      "configuration": "RelWithDebInfo",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-vs2022-x64",
+      "displayName": "Windows x64 VS 2022 (RelWithDebInfo)",
+      "configurePreset": "windows-vs2022-x64",
+      "configuration": "RelWithDebInfo",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "linux-core-tests",
+      "displayName": "Linux Core Unit Tests",
+      "configurePreset": "linux-core-tests",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-x64",
+      "configurePreset": "windows-x64",
+      "configuration": "RelWithDebInfo",
+      "output": {
+        "outputOnFailure": true
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-ci-x64",
+      "configurePreset": "windows-ci-x64",
+      "configuration": "RelWithDebInfo",
+      "output": {
+        "outputOnFailure": true
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-vs2022-x64",
+      "configurePreset": "windows-vs2022-x64",
+      "configuration": "RelWithDebInfo",
+      "output": {
+        "outputOnFailure": true
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "linux-core-tests",
+      "configurePreset": "linux-core-tests",
+      "output": {
+        "outputOnFailure": true
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    }
+  ]
+}

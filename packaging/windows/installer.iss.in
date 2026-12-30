@@ -1,0 +1,275 @@
+; SonicMorph — Sound-Reactive Visual Screen for OBS Studio 33+
+; Inno Setup 6.3+ Windows x64 Installer Template
+; Configured by CMake into installer-Windows.generated.iss
+
+#define MyAppName "@PLUGIN_DISPLAY_NAME@"
+#define ModuleName "@CMAKE_PROJECT_NAME@"
+#define MyAppVersion "@CMAKE_PROJECT_VERSION@"
+#define MyAppPublisher "@PLUGIN_AUTHOR@"
+#define MyAppURL "@PLUGIN_WEBSITE@"
+
+#ifndef SourceRoot
+  #define SourceRoot "@INNO_SOURCE_ROOT@"
+#endif
+#ifndef StagingDir
+  #define StagingDir "@INNO_STAGING_DIR@"
+#endif
+#ifndef OutputDir
+  #define OutputDir "@INNO_OUTPUT_DIR@"
+#endif
+
+[Setup]
+AppId={{8F4E2A91-6C3B-4D7E-9A15-2E8C4F7B0D63}
+AppName={#MyAppName} for OBS Studio 33+
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion} (OBS Studio 33+)
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+DefaultDirName={commonappdata}\obs-studio\plugins
+DisableProgramGroupPage=yes
+DisableDirPage=no
+AppendDefaultDirName=no
+DirExistsWarning=no
+LicenseFile={#SourceRoot}\LICENSE
+OutputDir={#OutputDir}
+OutputBaseFilename={#ModuleName}-{#MyAppVersion}-windows-x64-Installer
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+PrivilegesRequired=admin
+CloseApplications=yes
+CloseApplicationsFilter=*.dll
+RestartApplications=no
+WizardStyle=modern
+Compression=lzma2
+SolidCompression=yes
+UninstallFilesDir={commonappdata}\obs-studio\plugin-uninstallers\{#ModuleName}
+UninstallDisplayName={#MyAppName} ({#ModuleName}) for OBS Studio 33+
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+en.SelectDirLabel3=Setup will install [name] for OBS Studio 33+ into the following plugins folder.
+en.SelectDirBrowseLabel=Keep the default ProgramData path for standard or Steam OBS Studio 33+. For Portable OBS Studio 33+, click Browse and select your portable OBS root folder (containing portable_mode.txt or user.ini).
+en.FinishedLabel=Setup has finished installing [name] on your computer.%n%nHow to get started in OBS Studio 33+:%n1. Open OBS Studio and add "SonicMorph Sound-Reactive Screen" as a source in your scene.%n2. Open "Docks -> SonicMorph" in the OBS top menu bar to enable the live control panel.%n%nClick Finish to exit Setup.
+en.FinishedLabelNoIcons=Setup has finished installing [name] on your computer.%n%nHow to get started in OBS Studio 33+:%n1. Open OBS Studio and add "SonicMorph Sound-Reactive Screen" as a source in your scene.%n2. Open "Docks -> SonicMorph" in the OBS top menu bar to enable the live control panel.%n%nClick Finish to exit Setup.
+
+[InstallDelete]
+; Clean up legacy Program Files OBS installation paths (deprecated in OBS 28+, removed in OBS 34+)
+Type: files; Name: "{autopf}\obs-studio\obs-plugins\64bit\{#ModuleName}.dll"
+Type: files; Name: "{autopf}\obs-studio\obs-plugins\64bit\{#ModuleName}.pdb"
+Type: filesandordirs; Name: "{autopf}\obs-studio\data\obs-plugins\{#ModuleName}"
+
+; Clean up legacy OBS 28-32 ProgramData bin\64bit\ layout so OBS 33+ uses the flattened layout cleanly
+Type: files; Name: "{app}\{#ModuleName}\bin\64bit\{#ModuleName}.dll"; Check: IsStandardPluginsLayout
+Type: files; Name: "{app}\{#ModuleName}\bin\64bit\{#ModuleName}.pdb"; Check: IsStandardPluginsLayout
+Type: dirifempty; Name: "{app}\{#ModuleName}\bin\64bit"; Check: IsStandardPluginsLayout
+Type: dirifempty; Name: "{app}\{#ModuleName}\bin"; Check: IsStandardPluginsLayout
+
+; Clean up legacy portable OBS 28-32 paths when installing into a Portable OBS 33+ root folder
+Type: files; Name: "{app}\obs-plugins\64bit\{#ModuleName}.dll"; Check: IsPortableRoot
+Type: files; Name: "{app}\obs-plugins\64bit\{#ModuleName}.pdb"; Check: IsPortableRoot
+Type: filesandordirs; Name: "{app}\data\obs-plugins\{#ModuleName}"; Check: IsPortableRoot
+Type: files; Name: "{app}\plugins\{#ModuleName}\bin\64bit\{#ModuleName}.dll"; Check: IsPortableRoot
+Type: files; Name: "{app}\plugins\{#ModuleName}\bin\64bit\{#ModuleName}.pdb"; Check: IsPortableRoot
+Type: dirifempty; Name: "{app}\plugins\{#ModuleName}\bin\64bit"; Check: IsPortableRoot
+Type: dirifempty; Name: "{app}\plugins\{#ModuleName}\bin"; Check: IsPortableRoot
+
+[Files]
+; Standard OBS 33+ layout: {app}\obs-sonicmorph\obs-sonicmorph.dll + {app}\obs-sonicmorph\data\...
+; Also used when user explicitly selects <portable-obs>\plugins
+Source: "{#StagingDir}\programdata\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: IsStandardPluginsLayout
+
+; Portable OBS 33+ root layout: <portable-obs>\plugins\obs-sonicmorph\obs-sonicmorph.dll + data\...
+Source: "{#StagingDir}\portable\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: IsPortableRoot
+
+[Code]
+function IsProcessRunning(const ExeName: String): Boolean;
+var
+  FSWbemLocator: Variant;
+  FWMIService: Variant;
+  FWbemObjectSet: Variant;
+begin
+  Result := False;
+  try
+    FSWbemLocator := CreateOleObject('WbemScripting.SWbemLocator');
+    FWMIService := FSWbemLocator.ConnectServer('localhost', 'root\CIMV2', '', '');
+    FWbemObjectSet := FWMIService.ExecQuery(
+      Format('SELECT Name FROM Win32_Process WHERE Name="%s"', [ExeName])
+    );
+    Result := (FWbemObjectSet.Count > 0);
+  except
+    Result := False;
+  end;
+end;
+
+function PromptCloseObsIfRunning(): Boolean;
+var
+  Choice: Integer;
+begin
+  Result := True;
+  while IsProcessRunning('obs64.exe') do
+  begin
+    if WizardSilent() then
+    begin
+      Result := False;
+      Exit;
+    end;
+
+    Choice := MsgBox(
+      'OBS Studio (obs64.exe) is currently running.' + #13#10#13#10 +
+      'Please save your work and close OBS Studio before installing {#MyAppName}, ' +
+      'then click Retry to continue or Cancel to exit Setup.',
+      mbConfirmation,
+      MB_RETRYCANCEL
+    );
+    if Choice <> IDRETRY then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+end;
+
+function IsPortableObsDir(const Dir: String): Boolean;
+var
+  CleanDir: String;
+begin
+  CleanDir := RemoveBackslashUnlessRoot(Dir);
+  Result :=
+    FileExists(CleanDir + '\bin\64bit\obs64.exe') and
+    (FileExists(CleanDir + '\portable_mode.txt') or FileExists(CleanDir + '\user.ini'));
+end;
+
+function IsPortableRoot(): Boolean;
+begin
+  Result := IsPortableObsDir(ExpandConstant('{app}'));
+end;
+
+function IsStandardPluginsLayout(): Boolean;
+begin
+  Result := not IsPortableRoot();
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := PromptCloseObsIfRunning();
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  SelectedDir: String;
+  ParentDir: String;
+  LeafName: String;
+  DefaultPluginsDir: String;
+  Answer: Integer;
+begin
+  Result := True;
+  if CurPageID <> wpSelectDir then
+    Exit;
+
+  SelectedDir := RemoveBackslashUnlessRoot(Trim(WizardForm.DirEdit.Text));
+  DefaultPluginsDir := RemoveBackslashUnlessRoot(ExpandConstant('{commonappdata}\obs-studio\plugins'));
+
+  // Auto-normalize if user selected ...\plugins\obs-sonicmorph to avoid nested obs-sonicmorph\obs-sonicmorph
+  LeafName := Lowercase(ExtractFileName(SelectedDir));
+  ParentDir := RemoveBackslashUnlessRoot(ExtractFileDir(SelectedDir));
+  if (LeafName = Lowercase('{#ModuleName}')) and
+     (Lowercase(ExtractFileName(ParentDir)) = 'plugins') then
+  begin
+    SelectedDir := ParentDir;
+    WizardForm.DirEdit.Text := SelectedDir;
+    LeafName := Lowercase(ExtractFileName(SelectedDir));
+    ParentDir := RemoveBackslashUnlessRoot(ExtractFileDir(SelectedDir));
+  end;
+
+  // Auto-normalize if user selected C:\ProgramData\obs-studio (missing \plugins)
+  if CompareText(SelectedDir, RemoveBackslashUnlessRoot(ExpandConstant('{commonappdata}\obs-studio'))) = 0 then
+  begin
+    SelectedDir := DefaultPluginsDir;
+    WizardForm.DirEdit.Text := SelectedDir;
+    LeafName := 'plugins';
+    ParentDir := RemoveBackslashUnlessRoot(ExtractFileDir(SelectedDir));
+  end;
+
+  // Reject common wrong subdirectories: bin, bin\64bit, obs-plugins, obs-plugins\64bit
+  if (LeafName = 'bin') or (LeafName = 'obs-plugins') or
+     ((LeafName = '64bit') and
+      ((Lowercase(ExtractFileName(ParentDir)) = 'bin') or
+       (Lowercase(ExtractFileName(ParentDir)) = 'obs-plugins'))) then
+  begin
+    MsgBox(
+      'Please do not select a "bin", "64bit", or legacy "obs-plugins" folder.' + #13#10#13#10 +
+      'For standard or Steam OBS Studio 33+, select:' + #13#10 +
+      '  ' + DefaultPluginsDir + #13#10#13#10 +
+      'For Portable OBS Studio 33+, select your portable OBS root folder (containing portable_mode.txt or user.ini).',
+      mbError,
+      MB_OK
+    );
+    Result := False;
+    Exit;
+  end;
+
+  // Catch standard (non-portable) OBS install folder (e.g. C:\Program Files\obs-studio or Steam OBS)
+  if FileExists(SelectedDir + '\bin\64bit\obs64.exe') and (not IsPortableObsDir(SelectedDir)) then
+  begin
+    if WizardSilent() then
+    begin
+      WizardForm.DirEdit.Text := DefaultPluginsDir;
+      Result := True;
+      Exit;
+    end;
+
+    Answer := MsgBox(
+      'The selected folder is a standard (non-portable) OBS Studio program directory.' + #13#10#13#10 +
+      'OBS Studio 33+ loads third-party plugins from ProgramData instead:' + #13#10 +
+      '  ' + DefaultPluginsDir + #13#10#13#10 +
+      'Click Yes to switch to the recommended OBS 33+ ProgramData folder, or No to choose a different folder.',
+      mbConfirmation,
+      MB_YESNO
+    );
+    if Answer = IDYES then
+    begin
+      WizardForm.DirEdit.Text := DefaultPluginsDir;
+      Result := True;
+    end
+    else
+      Result := False;
+    Exit;
+  end;
+
+  // Accept standard ProgramData plugins dir, portable OBS root dir, or portable \plugins dir
+  if (CompareText(SelectedDir, DefaultPluginsDir) = 0) or
+     IsPortableObsDir(SelectedDir) or
+     ((LeafName = 'plugins') and IsPortableObsDir(ParentDir)) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  // Confirm any other custom folder (e.g. custom OBS_PLUGINS_PATH)
+  if not WizardSilent() then
+  begin
+    Answer := MsgBox(
+      'The selected folder is neither the standard OBS Studio 33+ plugins folder:' + #13#10 +
+      '  ' + DefaultPluginsDir + #13#10 +
+      'nor a detected Portable OBS Studio 33+ root folder.' + #13#10#13#10 +
+      'SonicMorph will be installed to:' + #13#10 +
+      '  ' + SelectedDir + '\{#ModuleName}\{#ModuleName}.dll' + #13#10#13#10 +
+      'Continue with this custom folder?',
+      mbConfirmation,
+      MB_YESNO
+    );
+    Result := (Answer = IDYES);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not PromptCloseObsIfRunning() then
+    Result := 'OBS Studio (obs64.exe) is still running. Please close OBS Studio and run the installer again.';
+end;

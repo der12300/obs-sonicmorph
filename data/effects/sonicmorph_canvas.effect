@@ -1,0 +1,481 @@
+/*
+SonicMorph — Sound-Reactive Visual Screen for OBS Studio 33+
+Copyright (C) 2026 der12300
+Licensed under GPL-2.0-or-later.
+
+Strict HLSL SM 4.0 (vs_4_0 / ps_4_0) primary procedural visual canvas shader.
+Implements 5 ever-evolving audio-reactive worlds with short-circuit morph
+cross-fading and Streamer.bot burst overlays, tuned for clean NVENC encoding.
+*/
+
+#define SM_PI  3.14159265
+#define SM_TAU 6.28318530
+
+uniform float4x4 ViewProj;
+uniform texture2d audio_tex;
+uniform float2 resolution;
+uniform float4 time_params;     // x=elapsedSec, y=wallTimeSec, z=evolutionPhase, w=cameraAngle
+uniform float4 audio_params;    // x=subBass, y=bass, z=mid, w=high
+uniform float4 audio_extra;     // x=rms, y=beatPulse, z=spectralCentroid, w=bgOpacity
+uniform float4 morph_params;    // x=modeA, y=modeB, z=modeBlend, w=symmetryDrift
+uniform float4 color_primary;
+uniform float4 color_secondary;
+uniform float4 color_accent;
+uniform float4 burst_params;    // x=burstType, y=burstProgress, z=burstEnvelope, w=lowLoadFlag
+uniform float4 burst_color;
+
+sampler_state audio_sampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSMain(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv  = v_in.uv;
+	return v_out;
+}
+
+float2 smRot2(float2 p, float a)
+{
+	float c = cos(a);
+	float s = sin(a);
+	return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
+float smSampleSpec(float u)
+{
+	return audio_tex.Sample(audio_sampler, float2(saturate(u), 0.25)).r;
+}
+
+float smSampleWave(float u)
+{
+	return audio_tex.Sample(audio_sampler, float2(saturate(u), 0.75)).r;
+}
+
+float3 smPalette3(float t, float3 c1, float3 c2, float3 c3)
+{
+	float x = frac(t);
+	float3 ab = lerp(c1, c2, smoothstep(0.0, 0.5, x));
+	float3 bc = lerp(ab, c3, smoothstep(0.35, 0.78, x));
+	return lerp(bc, c1, smoothstep(0.78, 1.0, x));
+}
+
+float3 smSoftTone(float3 col)
+{
+	return col / (1.0 + col * 0.42);
+}
+
+/* World 0: AuroraPlasma — silky harmonic curl curtains & horizon oscilloscope */
+float3 evalAuroraPlasma(float2 p, float2 uv, bool lowLoad)
+{
+	float t = time_params.x;
+	float evo = time_params.z;
+	float subBass = audio_params.x;
+	float bass = audio_params.y;
+	float mid = audio_params.z;
+	float high = audio_params.w;
+	float beat = audio_extra.y;
+	float centroid = audio_extra.z;
+
+	float2 q = smRot2(p, time_params.w * 0.35);
+
+	// Smooth harmonic domain warp (NVENC-friendly low-aliasing frequencies)
+	float2 w1 = float2(
+		sin(q.y * 1.65 + t * 0.55 + evo * 0.4),
+		cos(q.x * 1.45 - t * 0.48 + evo * 0.3)
+	);
+	float2 warped = q + w1 * (0.28 + bass * 0.18 + beat * 0.08);
+
+	float2 w2 = float2(
+		sin(warped.y * 2.5 - t * 0.72 + mid * 1.2),
+		cos(warped.x * 2.2 + t * 0.63)
+	);
+	warped += w2 * (0.16 + mid * 0.12);
+
+	float curtainA = sin(warped.x * 2.4 + sin(warped.y * 1.8 + t * 0.4) * 1.4 + t * 0.35);
+	float curtainB = cos(warped.y * 2.1 - warped.x * 1.3 + evo * 0.6 - t * 0.3);
+	float ribbon = 0.5 + 0.5 * sin(curtainA * 1.8 + curtainB * 1.5);
+
+	float detail = 0.0;
+	if (!lowLoad) {
+		float c3 = sin((warped.x - warped.y) * 3.4 + t * 0.85 + centroid * 2.0);
+		detail = pow(saturate(0.5 + 0.5 * c3), 2.5) * (0.22 + high * 0.45);
+	}
+
+	float specSym = smSampleSpec(abs(uv.x - 0.5) * 1.65 + 0.02);
+	float specSweep = smSampleSpec(saturate(0.5 + 0.45 * sin(warped.x * 0.8 + evo * 0.25)));
+	float wave = smSampleWave(uv.x);
+
+	// Velvet dark tint backdrop
+	float3 bg = (color_primary.rgb * 0.06 + color_secondary.rgb * 0.05) * (1.0 + subBass * 0.45);
+
+	// Flowing aurora silk bands
+	float bandMask = exp(-abs(q.y + 0.22 * sin(q.x * 1.4 + t * 0.45)) * (1.55 - bass * 0.35));
+	float3 auroraCol = smPalette3(ribbon * 0.65 + evo * 0.08 + uv.x * 0.22,
+		color_primary.rgb, color_secondary.rgb, color_accent.rgb);
+
+	float silk = pow(ribbon, 1.8) * (0.45 + specSym * 0.75 + bass * 0.35);
+	float3 col = bg + auroraCol * (silk * (0.55 + bandMask * 0.75) + specSweep * 0.22 * bandMask);
+	col += color_accent.rgb * detail * (0.45 + bandMask * 0.55);
+
+	// Gentle glowing horizon waveform ribbon
+	float waveDist = abs(q.y - wave * (0.22 + audio_extra.x * 0.25) - 0.08 * sin(q.x * 2.0 + t));
+	float waveGlow = exp(-waveDist * 18.0) * (0.28 + beat * 0.45 + mid * 0.35);
+	col += lerp(color_primary.rgb, color_accent.rgb, 0.55) * waveGlow;
+
+	return col;
+}
+
+/* World 1: NeonTunnel — infinite polar hyper-tunnel with reactive depth ribs */
+float3 evalNeonTunnel(float2 p, float2 uv, bool lowLoad)
+{
+	float t = time_params.x;
+	float evo = time_params.z;
+	float subBass = audio_params.x;
+	float bass = audio_params.y;
+	float mid = audio_params.z;
+	float high = audio_params.w;
+	float beat = audio_extra.y;
+	float sym = morph_params.w;
+
+	float2 drift = float2(sin(evo * 0.55) * 0.14, cos(evo * 0.43) * 0.10);
+	float2 q = smRot2(p - drift, time_params.w * 0.7);
+
+	float r = length(q);
+	float ang = atan2(q.y, q.x);
+	float angNorm = abs(ang) / SM_PI;
+
+	// Smooth polar depth mapping without center singularity aliasing
+	float depth = 1.25 / (r + 0.16);
+	float travel = depth + t * (1.25 + bass * 0.45);
+
+	float specAng = smSampleSpec(angNorm * 0.88 + 0.03);
+	float specDepth = smSampleSpec(frac(depth * 0.14));
+	float wave = smSampleWave(frac(angNorm + 0.5));
+
+	// Depth rings pulsing with sub-bass & beat
+	float ringWave = abs(sin(travel * 2.6 + wave * 0.35));
+	float ringLine = pow(saturate(1.0 - ringWave), 5.0) * (0.55 + subBass * 0.8 + beat * 0.7);
+
+	// Smoothly evolving radial ribs (blend 6-spoke & 10-spoke with zero seam pop)
+	float ribMix = 0.5 + 0.5 * sin(sym * 0.7);
+	float rib6 = abs(cos(ang * 3.0 + depth * 0.35 + t * 0.3));
+	float rib10 = abs(cos(ang * 5.0 - depth * 0.28 - t * 0.25));
+	float ribField = lerp(rib6, rib10, ribMix);
+	float ribGlow = pow(saturate(1.0 - ribField), 4.0) * (0.35 + specAng * 0.95 + mid * 0.35);
+
+	float spiral = 0.0;
+	if (!lowLoad) {
+		float sp = abs(sin(ang * 2.0 + travel * 1.4));
+		spiral = pow(saturate(1.0 - sp), 6.0) * (0.25 + high * 0.6);
+	}
+
+	float3 wallCol = smPalette3(travel * 0.07 + angNorm * 0.35 + evo * 0.06,
+		color_primary.rgb, color_secondary.rgb, color_accent.rgb);
+
+	// Smooth depth attenuation keeps distant core clean and anti-aliased
+	float fog = smoothstep(0.05, 0.58, r);
+	float3 bg = (color_primary.rgb * 0.04 + color_secondary.rgb * 0.06) * (0.7 + fog * 0.6);
+	float3 col = bg + wallCol * (ringLine + ribGlow * 0.85) * fog;
+	col += color_accent.rgb * (spiral * fog + specDepth * 0.16 * fog);
+
+	// Luminous vanishing star core
+	float core = exp(-r * (4.2 - beat * 1.1)) * (0.45 + bass * 0.55 + beat * 0.55);
+	col += lerp(color_secondary.rgb, color_accent.rgb, 0.65) * core;
+
+	return col;
+}
+
+/* World 2: KaleidoscopeMandala — crystalline symmetric sacred geometry */
+float3 evalKaleidoscopeMandala(float2 p, float2 uv, bool lowLoad)
+{
+	float t = time_params.x;
+	float evo = time_params.z;
+	float subBass = audio_params.x;
+	float bass = audio_params.y;
+	float mid = audio_params.z;
+	float high = audio_params.w;
+	float beat = audio_extra.y;
+	float sym = morph_params.w;
+
+	float2 q = smRot2(p, time_params.w + t * 0.12);
+	float r = length(q);
+	float ang = atan2(q.y, q.x);
+
+	// Dual seamless integer symmetry folds (6-fold and 8-fold blended cleanly)
+	float s6 = SM_TAU / 6.0;
+	float a6 = abs(frac((ang + SM_PI) / s6) - 0.5) * s6;
+	float2 p6 = float2(cos(a6), sin(a6)) * r;
+
+	float s8 = SM_TAU / 8.0;
+	float a8 = abs(frac((ang + SM_PI + t * 0.08) / s8) - 0.5) * s8;
+	float2 p8 = float2(cos(a8), sin(a8)) * r;
+
+	float foldMix = 0.5 + 0.5 * sin(sym * 0.65);
+	float2 fp = lerp(p6, p8, foldMix);
+
+	float specR = smSampleSpec(saturate(r * 0.68 + 0.02));
+	float specA = smSampleSpec(saturate(a6 / (s6 * 0.5) * 0.8 + 0.05));
+	float wave = smSampleWave(saturate(r * 0.5));
+
+	// Layered harmonic lotus & crystal interference pattern
+	float petalA = sin(fp.x * 5.2 - t * 0.9 + bass * 1.4) * cos(fp.y * 5.2 + t * 0.7);
+	float petalB = sin(r * (7.5 + mid * 2.0) - t * 1.35 + petalA * 1.35);
+	float crystal = pow(saturate(0.5 + 0.5 * petalB), 2.8);
+
+	float ringDist = abs(frac(r * 2.2 - t * 0.28 + wave * 0.12) - 0.5);
+	float rings = exp(-ringDist * 14.0) * (0.4 + specR * 0.9 + beat * 0.5);
+
+	float shimmer = 0.0;
+	if (!lowLoad) {
+		float lattice = abs(sin((fp.x + fp.y) * 6.5 + evo * 0.8));
+		shimmer = pow(saturate(1.0 - lattice), 5.0) * (0.2 + high * 0.65);
+	}
+
+	float3 colA = smPalette3(r * 0.42 - t * 0.08 + petalA * 0.18 + evo * 0.05,
+		color_primary.rgb, color_secondary.rgb, color_accent.rgb);
+
+	float radialFade = exp(-r * 0.55);
+	float3 bg = (color_primary.rgb * 0.05 + color_secondary.rgb * 0.05) * (0.8 + subBass * 0.5);
+	float3 col = bg + colA * (crystal * (0.5 + specA * 0.75) + rings * 0.75) * (0.45 + 0.75 * radialFade);
+	col += color_accent.rgb * shimmer * radialFade;
+
+	// Pulsing central jewel halo
+	float halo = exp(-abs(r - (0.34 + bass * 0.09 + beat * 0.06)) * 14.0);
+	col += lerp(color_primary.rgb, color_accent.rgb, 0.5) * halo * (0.45 + beat * 0.55);
+
+	return col;
+}
+
+/* World 3: SpectrumHalo — broadcast radial analyzer stage & orbital arcs */
+float3 evalSpectrumHalo(float2 p, float2 uv, bool lowLoad)
+{
+	float t = time_params.x;
+	float evo = time_params.z;
+	float subBass = audio_params.x;
+	float bass = audio_params.y;
+	float mid = audio_params.z;
+	float high = audio_params.w;
+	float rms = audio_extra.x;
+	float beat = audio_extra.y;
+
+	float2 q = smRot2(p, time_params.w * 0.4);
+	float r = length(q);
+	float ang = atan2(q.y, q.x);
+	float angNorm = abs(ang) / SM_PI;
+
+	// Smooth radial spectrum sampling (symmetric left/right around center)
+	float spec = smSampleSpec(angNorm * 0.85 + 0.02);
+	float specLow = smSampleSpec(angNorm * 0.35 + 0.01);
+	float wave = smSampleWave(uv.x);
+
+	// Ambient cosmic studio gradient backdrop
+	float3 bg = lerp(color_primary.rgb * 0.08, color_secondary.rgb * 0.07, saturate(uv.y))
+		* (0.75 + subBass * 0.45);
+	float stageGlow = exp(-r * 1.45) * (0.32 + bass * 0.45 + beat * 0.3);
+	float3 col = bg + lerp(color_primary.rgb, color_secondary.rgb, 0.45 + 0.35 * sin(evo * 0.5)) * stageGlow;
+
+	// Radial spectrum crown (smooth angular ribs for clean NVENC encoding)
+	float baseRad = 0.44 + bass * 0.06 + beat * 0.04;
+	float barOuter = baseRad + spec * 0.42 + specLow * 0.12;
+	float ribMod = 0.72 + 0.28 * cos(ang * 48.0);
+	float radialBand = smoothstep(baseRad - 0.025, baseRad + 0.01, r)
+		* (1.0 - smoothstep(barOuter - 0.02, barOuter + 0.035, r));
+	float3 crownCol = smPalette3(angNorm * 0.75 + evo * 0.08 + r * 0.25,
+		color_primary.rgb, color_secondary.rgb, color_accent.rgb);
+	col += crownCol * radialBand * ribMod * (0.85 + beat * 0.45);
+
+	// Crisp outer crest glow hugging the spectrum silhouette
+	float crest = exp(-abs(r - barOuter) * 28.0) * (0.45 + spec * 0.85 + high * 0.4);
+	col += lerp(color_accent.rgb, crownCol, 0.4) * crest;
+
+	// Inner breathing ring framing the center stage
+	float innerRing = exp(-abs(r - (baseRad - 0.03)) * 36.0) * (0.5 + rms * 0.7 + beat * 0.5);
+	col += color_primary.rgb * innerRing;
+
+	if (!lowLoad) {
+		// Floating orbital accent arcs
+		float arcR = 0.96 + mid * 0.08;
+		float arcMask = smoothstep(0.15, 0.65, sin(ang * 3.0 + t * 0.65));
+		float arcRing = exp(-abs(r - arcR) * 26.0) * arcMask * (0.35 + high * 0.55);
+		col += color_secondary.rgb * arcRing;
+
+		// Subtle horizontal background oscilloscope trace
+		float waveLine = exp(-abs(p.y - wave * (0.16 + rms * 0.22)) * 26.0);
+		float centerDim = smoothstep(0.28, 0.75, r);
+		col += color_accent.rgb * waveLine * centerDim * (0.22 + mid * 0.35);
+	}
+
+	return col;
+}
+
+/* World 4: LiquidFeedback — bioluminescent fluid metaballs & iridescent caustics */
+float3 evalLiquidFeedback(float2 p, float2 uv, bool lowLoad)
+{
+	float t = time_params.x;
+	float evo = time_params.z;
+	float subBass = audio_params.x;
+	float bass = audio_params.y;
+	float mid = audio_params.z;
+	float high = audio_params.w;
+	float beat = audio_extra.y;
+
+	float2 q = smRot2(p, time_params.w * 0.5);
+
+	// 4 orbiting fluid metaball centers on smooth Lissajous trajectories
+	float2 c0 = float2(sin(t * 0.62 + evo) * 0.62, cos(t * 0.49) * 0.42);
+	float2 c1 = float2(cos(t * 0.53 - evo * 0.7) * 0.58, sin(t * 0.71) * 0.46);
+	float2 c2 = float2(sin(t * 0.41 + 2.1) * 0.72, sin(t * 0.64 + 1.2) * 0.38);
+	float2 c3 = float2(cos(t * 0.74 + 4.0) * 0.44, cos(t * 0.58 + 2.5) * 0.54);
+
+	float r0 = 0.22 + bass * 0.14 + beat * 0.08;
+	float r1 = 0.20 + mid * 0.12;
+	float r2 = 0.19 + subBass * 0.13;
+	float r3 = 0.18 + high * 0.10;
+
+	float field = r0 / (length(q - c0) + 0.16)
+		+ r1 / (length(q - c1) + 0.16)
+		+ r2 / (length(q - c2) + 0.16)
+		+ r3 / (length(q - c3) + 0.16);
+
+	float specVal = smSampleSpec(saturate(field * 0.22));
+	float waveVal = smSampleWave(saturate(uv.x));
+
+	// Smooth caustic contour iso-lines
+	float caustic = sin(field * 3.8 - t * 1.4 + waveVal * 0.6);
+	float ridge = pow(saturate(1.0 - abs(caustic)), 3.2);
+
+	float fineCaustic = 0.0;
+	if (!lowLoad) {
+		float cFine = sin(field * 7.2 + (q.x - q.y) * 2.4 + t * 0.9);
+		fineCaustic = pow(saturate(1.0 - abs(cFine)), 4.0) * (0.25 + high * 0.55);
+	}
+
+	float3 fluidCol = smPalette3(field * 0.24 + evo * 0.07 + t * 0.04,
+		color_primary.rgb, color_secondary.rgb, color_accent.rgb);
+
+	float pool = smoothstep(0.95, 2.25, field);
+	float3 bg = (color_primary.rgb * 0.05 + color_secondary.rgb * 0.07) * (0.7 + subBass * 0.4);
+	float3 col = bg + fluidCol * (pool * 0.52 + ridge * (0.62 + specVal * 0.65 + beat * 0.45));
+	col += color_accent.rgb * fineCaustic * (0.35 + pool * 0.65);
+
+	return col;
+}
+
+float3 evalWorld(int modeIdx, float2 p, float2 uv, bool lowLoad)
+{
+	if (modeIdx == 0) {
+		return evalAuroraPlasma(p, uv, lowLoad);
+	} else if (modeIdx == 1) {
+		return evalNeonTunnel(p, uv, lowLoad);
+	} else if (modeIdx == 2) {
+		return evalKaleidoscopeMandala(p, uv, lowLoad);
+	} else if (modeIdx == 3) {
+		return evalSpectrumHalo(p, uv, lowLoad);
+	}
+	return evalLiquidFeedback(p, uv, lowLoad);
+}
+
+float4 PSMain(VertData v_in) : TARGET
+{
+	float2 uv = v_in.uv;
+	float aspect = resolution.x / max(resolution.y, 1.0);
+	float2 p = (uv - 0.5) * float2(aspect, 1.0) * 2.0;
+
+	int burstType = int(floor(burst_params.x + 0.5));
+	float burstProg = saturate(burst_params.y);
+	float burstEnv = max(burst_params.z, 0.0);
+	bool lowLoad = (burst_params.w > 0.5);
+
+	// Spatial coordinate warps for Shockwave (1) and Warp (3) bursts
+	float rOrig = length(p);
+	float2 pEval = p;
+	if (burstType == 1 && burstEnv > 0.001) {
+		float shockR = burstProg * 2.1;
+		float ringDist = rOrig - shockR;
+		float push = exp(-ringDist * ringDist * 28.0) * burstEnv * 0.14;
+		float2 dir = p / max(rOrig, 0.001);
+		pEval -= dir * push;
+	} else if (burstType == 3 && burstEnv > 0.001) {
+		float warpAmp = burstEnv * sin(burstProg * SM_PI);
+		pEval = smRot2(p, warpAmp * 0.55 * (1.2 - saturate(rOrig * 0.5)));
+		pEval *= (1.0 - warpAmp * 0.18 * exp(-rOrig * 0.8));
+	}
+
+	// Short-circuit evaluation when modeBlend is near 0 or 1 to save GPU ALU
+	int mA = int(floor(morph_params.x + 0.5));
+	int mB = int(floor(morph_params.y + 0.5));
+	float blend = saturate(morph_params.z);
+
+	float3 col;
+	if (blend < 0.001 || mA == mB) {
+		col = evalWorld(mA, pEval, uv, lowLoad);
+	} else if (blend > 0.999) {
+		col = evalWorld(mB, pEval, uv, lowLoad);
+	} else {
+		float3 colA = evalWorld(mA, pEval, uv, lowLoad);
+		float3 colB = evalWorld(mB, pEval, uv, lowLoad);
+		col = lerp(colA, colB, blend);
+		// Subtle energy veil peaking at mid-transition
+		float midGlow = sin(blend * SM_PI) * exp(-abs(rOrig - blend * 1.65) * 4.0) * 0.25;
+		col += lerp(color_primary.rgb, color_accent.rgb, 0.5) * midGlow;
+	}
+
+	// Luminous burst overlays
+	if (burstType == 1 && burstEnv > 0.001) {
+		// Shockwave expanding neon ring
+		float shockR = burstProg * 2.1;
+		float ring = exp(-abs(rOrig - shockR) * 18.0) * burstEnv;
+		float trail = exp(-max(shockR - rOrig, 0.0) * 5.0) * step(rOrig, shockR) * burstEnv * 0.28;
+		col += burst_color.rgb * (ring * 1.15 + trail);
+	} else if (burstType == 2 && burstEnv > 0.001) {
+		// Flash cinematic bloom
+		float bloom = burstEnv * (0.78 - saturate(rOrig * 0.22));
+		col += burst_color.rgb * max(bloom, 0.0);
+	} else if (burstType == 3 && burstEnv > 0.001) {
+		// Warp hyper-speed radial rays
+		float ang = atan2(p.y, p.x);
+		float rays = pow(saturate(0.5 + 0.5 * sin(ang * 16.0 + burstProg * 8.0)), 4.0);
+		col += burst_color.rgb * rays * burstEnv * smoothstep(0.15, 0.9, rOrig) * 0.75;
+	} else if (burstType == 4 && burstEnv > 0.001) {
+		// Strobe rhythmic edge pulse (safe controlled brightness)
+		float pulse = pow(0.5 + 0.5 * sin(burstProg * SM_TAU * 4.0), 2.0);
+		float edge = 0.25 + 0.75 * smoothstep(0.35, 1.35, rOrig);
+		col += burst_color.rgb * pulse * edge * burstEnv * 0.75;
+	} else if (burstType == 5 && burstEnv > 0.001) {
+		// PaletteShift diagonal color sweep wave
+		float diag = (uv.x + uv.y) * 0.5;
+		float sweep = exp(-abs(diag - burstProg * 1.2 + 0.1) * 12.0) * burstEnv;
+		col += burst_color.rgb * sweep * 0.75;
+	} else if (burstType == 6 && burstEnv > 0.001) {
+		// LogoSpin center spotlight boost
+		float spot = exp(-rOrig * 2.4) * burstEnv * 0.45;
+		col += burst_color.rgb * spot;
+	}
+
+	// Energy-conserving soft tone curve & gentle studio vignette
+	col = smSoftTone(max(col, 0.0));
+	float vig = 1.0 - 0.26 * dot(p * 0.52, p * 0.52);
+	col *= saturate(vig);
+
+	// Premultiplied alpha output supporting transparent-backdrop overlays cleanly
+	float alpha = saturate(audio_extra.w);
+	return float4(col * alpha, alpha);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSMain(v_in);
+		pixel_shader  = PSMain(v_in);
+	}
+}
