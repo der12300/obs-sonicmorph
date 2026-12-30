@@ -1,0 +1,2 @@
+a2786c9780f9cefc423a8c7af4d679ceabcd882083741183a76657139d4c9c34  obs-sonicmorph-1.0.1-windows-x64-Installer.exe
+afb1bf9f079b192ab84474256680804f61e9742b917c96fe5637551ae24ccdc8  obs-sonicmorph-1.0.1-windows-x64.zip
