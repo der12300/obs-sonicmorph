@@ -54,7 +54,7 @@ jobs:
     name: Windows x64 Build & Package (OBS 33+)
     needs:
       - linux-core-tests
-    runs-on: windows-2025-vs2026
+    runs-on: windows-2025
     permissions:
       contents: write
     defaults:
