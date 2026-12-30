@@ -52,8 +52,6 @@ jobs:
 
   windows-build:
     name: Windows x64 Build & Package (OBS 33+)
-    needs:
-      - linux-core-tests
     runs-on: windows-2025
     permissions:
       contents: write
@@ -63,6 +61,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate HLSL SM 4.0 shaders, uniforms, locales, and manifests
+        run: python tools/validate_shaders_and_locales.py
 
       - name: Cache OBS 33 dependencies (.deps)
         uses: actions/cache@v4
