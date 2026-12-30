@@ -50,14 +50,31 @@ float2 smRot2(float2 p, float a)
 	return float2(p.x * c - p.y * s, p.x * s + p.y * c);
 }
 
+float smAtan2(float y, float x)
+{
+	float ax = abs(x);
+	float ay = abs(y);
+	float mx = max(ax, ay);
+	if (mx < 0.000001)
+		return 0.0;
+	float z = min(ax, ay) / mx;
+	float z2 = z * z;
+	float a = z * (0.9998660 + z2 * (-0.3302995 + z2 * (0.1801410 + z2 * (-0.0851330 + z2 * 0.0208351))));
+	if (ay > ax)
+		a = 1.57079633 - a;
+	if (x < 0.0)
+		a = 3.14159265 - a;
+	return (y < 0.0) ? -a : a;
+}
+
 float smSampleSpec(float u)
 {
-	return audio_tex.Sample(audio_sampler, float2(saturate(u), 0.25)).r;
+	return audio_tex.SampleLevel(audio_sampler, float2(saturate(u), 0.25), 0.0).r;
 }
 
 float smSampleWave(float u)
 {
-	return audio_tex.Sample(audio_sampler, float2(saturate(u), 0.75)).r;
+	return audio_tex.SampleLevel(audio_sampler, float2(saturate(u), 0.75), 0.0).r;
 }
 
 float3 smPalette3(float t, float3 c1, float3 c2, float3 c3)
@@ -83,7 +100,7 @@ float3 evalAuroraPlasma(float2 p, float2 uv, bool lowLoad)
 	float mid = audio_params.z;
 	float high = audio_params.w;
 	float beat = audio_extra.y;
-	float centroid = audio_extra.z;
+	float specCentroid = audio_extra.z;
 
 	float2 q = smRot2(p, time_params.w * 0.35);
 
@@ -106,7 +123,7 @@ float3 evalAuroraPlasma(float2 p, float2 uv, bool lowLoad)
 
 	float detail = 0.0;
 	if (!lowLoad) {
-		float c3 = sin((warped.x - warped.y) * 3.4 + t * 0.85 + centroid * 2.0);
+		float c3 = sin((warped.x - warped.y) * 3.4 + t * 0.85 + specCentroid * 2.0);
 		detail = pow(saturate(0.5 + 0.5 * c3), 2.5) * (0.22 + high * 0.45);
 	}
 
@@ -150,7 +167,7 @@ float3 evalNeonTunnel(float2 p, float2 uv, bool lowLoad)
 	float2 q = smRot2(p - drift, time_params.w * 0.7);
 
 	float r = length(q);
-	float ang = atan2(q.y, q.x);
+	float ang = smAtan2(q.y, q.x);
 	float angNorm = abs(ang) / SM_PI;
 
 	// Smooth polar depth mapping without center singularity aliasing
@@ -208,7 +225,7 @@ float3 evalKaleidoscopeMandala(float2 p, float2 uv, bool lowLoad)
 
 	float2 q = smRot2(p, time_params.w + t * 0.12);
 	float r = length(q);
-	float ang = atan2(q.y, q.x);
+	float ang = smAtan2(q.y, q.x);
 
 	// Dual seamless integer symmetry folds (6-fold and 8-fold blended cleanly)
 	float s6 = SM_TAU / 6.0;
@@ -269,7 +286,7 @@ float3 evalSpectrumHalo(float2 p, float2 uv, bool lowLoad)
 
 	float2 q = smRot2(p, time_params.w * 0.4);
 	float r = length(q);
-	float ang = atan2(q.y, q.x);
+	float ang = smAtan2(q.y, q.x);
 	float angNorm = abs(ang) / SM_PI;
 
 	// Smooth radial spectrum sampling (symmetric left/right around center)
@@ -442,7 +459,7 @@ float4 PSMain(VertData v_in) : TARGET
 		col += burst_color.rgb * max(bloom, 0.0);
 	} else if (burstType == 3 && burstEnv > 0.001) {
 		// Warp hyper-speed radial rays
-		float ang = atan2(p.y, p.x);
+		float ang = smAtan2(p.y, p.x);
 		float rays = pow(saturate(0.5 + 0.5 * sin(ang * 16.0 + burstProg * 8.0)), 4.0);
 		col += burst_color.rgb * rays * burstEnv * smoothstep(0.15, 0.9, rOrig) * 0.75;
 	} else if (burstType == 4 && burstEnv > 0.001) {

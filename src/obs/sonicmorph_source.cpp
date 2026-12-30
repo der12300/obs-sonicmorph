@@ -208,6 +208,7 @@ struct SonicMorphSource {
 
 	std::atomic<bool> showing{true};
 	std::atomic<bool> active{false};
+	std::atomic<int> renderAliveTicks{60};
 	std::atomic<uint32_t> cachedWidth{1920};
 	std::atomic<uint32_t> cachedHeight{1080};
 
@@ -341,6 +342,10 @@ void init_gpu_resources(SonicMorphSource *ctx)
 	const uint8_t zeroPixel[4] = {0, 0, 0, 0};
 	const uint8_t *zeroPtr = zeroPixel;
 	ctx->fallbackTransparentTex = gs_texture_create(1, 1, GS_RGBA, 1, &zeroPtr, 0);
+
+	obs_log(LOG_INFO, "GPU resources initialized (canvas=%s, feedback=%s, overlay=%s, audioTex=%s)",
+		ctx->canvasEffect ? "ok" : "FAILED", ctx->feedbackEffect ? "ok" : "FAILED",
+		ctx->overlayEffect ? "ok" : "FAILED", ctx->audioTex ? "ok" : "FAILED");
 }
 
 void ensure_render_targets(SonicMorphSource *ctx, uint32_t intW, uint32_t intH, enum gs_color_format fmt)
@@ -752,7 +757,12 @@ static void sonicmorph_video_tick(void *data, float seconds)
 	float drainBuf[AudioCapture::kRingCapacity];
 	const size_t drained = ctx->audioCapture.drain(drainBuf, AudioCapture::kRingCapacity);
 
-	const bool isShowing = ctx->showing.load(std::memory_order_relaxed);
+	int aliveTicks = ctx->renderAliveTicks.load(std::memory_order_relaxed);
+	if (aliveTicks > 0) {
+		ctx->renderAliveTicks.store(aliveTicks - 1, std::memory_order_relaxed);
+	}
+	const bool isShowing = ctx->showing.load(std::memory_order_relaxed) ||
+			       (ctx->source && obs_source_showing(ctx->source)) || (aliveTicks > 0);
 	if (!isShowing) {
 		std::lock_guard<std::mutex> lock(ctx->stateMutex);
 		ctx->telemetry.isShowing = false;
@@ -842,11 +852,11 @@ static void sonicmorph_video_render(void *data, gs_effect_t *effect)
 	if (!ctx)
 		return;
 
+	// Mark recently rendered so Properties dialog & Studio Mode previews stay ticking smoothly.
+	ctx->renderAliveTicks.store(60, std::memory_order_relaxed);
+
 	// Sync any asynchronously decoded logo texture on the graphics thread.
 	ctx->logoLoader.sync_gpu();
-
-	if (!ctx->showing.load(std::memory_order_relaxed))
-		return;
 
 	if (!ctx->canvasEffect || !ctx->overlayEffect || !ctx->audioTex || !ctx->fallbackTransparentTex)
 		return;
@@ -888,14 +898,15 @@ static void sonicmorph_video_render(void *data, gs_effect_t *effect)
 	const bool previousSrgb = gs_framebuffer_srgb_enabled();
 	gs_enable_framebuffer_srgb(true);
 
+	struct vec4 clearCol;
+	vec4_zero(&clearCol);
+
 	// ------------------------------------------------------------------
 	// Pass 1: Procedural sound-reactive canvas at internal renderScale
 	// ------------------------------------------------------------------
 	gs_texrender_reset(ctx->canvasTarget);
 	if (gs_texrender_begin_with_color_space(ctx->canvasTarget, intW, intH, targetSpace)) {
-		gs_matrix_push();
-		gs_matrix_identity();
-		gs_projection_push();
+		gs_clear(GS_CLEAR_COLOR, &clearCol, 0.0f, 0);
 		gs_ortho(0.0f, static_cast<float>(intW), 0.0f, static_cast<float>(intH), -100.0f, 100.0f);
 		gs_blend_state_push();
 		gs_enable_blending(false);
@@ -932,8 +943,6 @@ static void sonicmorph_video_render(void *data, gs_effect_t *effect)
 		}
 
 		gs_blend_state_pop();
-		gs_projection_pop();
-		gs_matrix_pop();
 		gs_texrender_end(ctx->canvasTarget);
 	}
 
@@ -955,9 +964,7 @@ static void sonicmorph_video_render(void *data, gs_effect_t *effect)
 
 		gs_texrender_reset(ctx->fbTarget[writeIdx]);
 		if (gs_texrender_begin_with_color_space(ctx->fbTarget[writeIdx], intW, intH, targetSpace)) {
-			gs_matrix_push();
-			gs_matrix_identity();
-			gs_projection_push();
+			gs_clear(GS_CLEAR_COLOR, &clearCol, 0.0f, 0);
 			gs_ortho(0.0f, static_cast<float>(intW), 0.0f, static_cast<float>(intH), -100.0f, 100.0f);
 			gs_blend_state_push();
 			gs_enable_blending(false);
@@ -982,8 +989,6 @@ static void sonicmorph_video_render(void *data, gs_effect_t *effect)
 			}
 
 			gs_blend_state_pop();
-			gs_projection_pop();
-			gs_matrix_pop();
 			gs_texrender_end(ctx->fbTarget[writeIdx]);
 
 			ctx->fbReadIdx = writeIdx;
@@ -1054,6 +1059,7 @@ static void sonicmorph_video_render(void *data, gs_effect_t *effect)
 		gs_effect_set_vec4(ctx->pOvColorAccent, &colAccent);
 
 		gs_blend_state_push();
+		gs_enable_blending(true);
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 		while (gs_effect_loop(ctx->overlayEffect, "Draw")) {
 			gs_draw_sprite(nullptr, 0, outW, outH);

@@ -40,6 +40,15 @@ FORBIDDEN_SHADER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("fma(", re.compile(r"\bfma\s*\(")),
 ]
 
+# Reserved HLSL keywords that must not be used as variable/parameter identifiers in D3D11 SM 4.0.
+# (e.g. `float centroid = ...;` fails d3dcompiler_47.dll with E5000 unexpected KW_CENTROID.)
+HLSL_RESERVED_IDENT_RE = re.compile(
+    r"\b(?:float[1-4]?(?:x[1-4])?|int[1-4]?|uint[1-4]?|bool[1-4]?|half[1-4]?)\s+"
+    r"(centroid|sample|linear|noperspective|nointerpolation|point|line|triangle|"
+    r"precise|snorm|unorm|matrix|vector|lineadj|triangleadj|namespace|register|"
+    r"packoffset|shared|groupshared|globallycoherent|row_major|column_major)\b"
+)
+
 # Known CMake placeholders configured into manifest.json.in
 MANIFEST_PLACEHOLDERS = {
     "_display_name",
@@ -200,6 +209,13 @@ def validate_shaders(errors: list[str]) -> dict[str, set[str]]:
                 errors.append(
                     f"{rel}:{line_no}: forbidden SM 5.0 / non-D3D11 token '{label}' ({m.group(0)!r})"
                 )
+
+        # 1b. Reserved HLSL keywords used as variable/parameter names
+        for m in HLSL_RESERVED_IDENT_RE.finditer(stripped):
+            line_no = stripped.count("\n", 0, m.start()) + 1
+            errors.append(
+                f"{rel}:{line_no}: reserved HLSL keyword '{m.group(1)}' used as identifier ({m.group(0)!r})"
+            )
 
         # 2. Extract uniforms & require ViewProj
         uniforms = extract_shader_uniforms(stripped)

@@ -80,10 +80,27 @@ float sdEquilateralTriangle(float2 p, float r)
 	return -length(p) * sign(p.y);
 }
 
+float smAtan2(float y, float x)
+{
+	float ax = abs(x);
+	float ay = abs(y);
+	float mx = max(ax, ay);
+	if (mx < 0.000001)
+		return 0.0;
+	float z = min(ax, ay) / mx;
+	float z2 = z * z;
+	float a = z * (0.9998660 + z2 * (-0.3302995 + z2 * (0.1801410 + z2 * (-0.0851330 + z2 * 0.0208351))));
+	if (ay > ax)
+		a = 1.57079633 - a;
+	if (x < 0.0)
+		a = 3.14159265 - a;
+	return (y < 0.0) ? -a : a;
+}
+
 float sdStar8(float2 p, float rInner, float rOuter)
 {
 	float r = length(p);
-	float a = atan2(p.y, p.x);
+	float a = smAtan2(p.y, p.x);
 	float wave = 0.5 + 0.5 * cos(a * 8.0);
 	float rad = lerp(rInner, rOuter, pow(wave, 1.65));
 	return r - rad;
@@ -91,7 +108,7 @@ float sdStar8(float2 p, float rInner, float rOuter)
 
 float4 sampleLogoBounds(float2 uv)
 {
-	float4 s = logo_tex.Sample(clamp_sampler, saturate(uv));
+	float4 s = logo_tex.SampleLevel(clamp_sampler, saturate(uv), 0.0);
 	float mask = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) ? 1.0 : 0.0;
 	return s * mask;
 }
@@ -113,7 +130,7 @@ float4 evalProceduralShape(float2 p, float2 center, float px)
 	float aa = max(px / sScale, 0.002);
 
 	float r = length(sp);
-	float ang = atan2(sp.y, sp.x);
+	float ang = smAtan2(sp.y, sp.x);
 	float angNorm = abs(ang) / SM_PI;
 
 	float3 gradCol = lerp(color_primary.rgb, color_secondary.rgb, 0.5 + 0.5 * sin(ang * 2.0 + t * 0.8));
@@ -124,8 +141,8 @@ float4 evalProceduralShape(float2 p, float2 center, float px)
 
 	if (shapeType == 0) {
 		// 0: WaveformRing — live audio waveform ring + spectrum petal halo
-		float waveVal = audio_tex.Sample(clamp_sampler, float2(saturate(angNorm), 0.75)).r;
-		float specVal = audio_tex.Sample(clamp_sampler, float2(saturate(angNorm * 0.85 + 0.02), 0.25)).r;
+		float waveVal = audio_tex.SampleLevel(clamp_sampler, float2(saturate(angNorm), 0.75), 0.0).r;
+		float specVal = audio_tex.SampleLevel(clamp_sampler, float2(saturate(angNorm * 0.85 + 0.02), 0.25), 0.0).r;
 
 		float targetR = 0.78 + waveVal * (0.18 + rms * 0.22);
 		float dMain = abs(r - targetR);
