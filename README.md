@@ -1,6 +1,6 @@
 # SonicMorph (`obs-sonicmorph`)
 
-**Ever-changing, GPU-accelerated sound-reactive visual screen for OBS Studio 33+ on Windows x64** — featuring live Qt6 dock controls, custom PNG/WebP logo overlays with reactive neon glow, procedural SDF shapes, NVIDIA RTX 30/40 NVENC-safe rendering, and native Streamer.bot automation via `obs-websocket` v5.
+**Ever-changing, GPU-accelerated sound-reactive visual screen for OBS Studio 33+ on Windows x64 and macOS (Apple Silicon & Intel Universal)** — featuring live Qt6 dock controls, custom PNG/WebP logo overlays with reactive neon glow, procedural SDF shapes, NVIDIA RTX 30/40 & Apple Silicon GPU-friendly rendering, and native Streamer.bot automation via `obs-websocket` v5.
 
 ---
 
@@ -15,7 +15,7 @@
 - **Autonomous Beat-Synced Morphing**:
   - Smooth cross-fades between worlds on a configurable interval, quantized to detected musical beats (with graceful fallback during silence), plus continuous hue/symmetry evolution.
 - **Any OBS Audio Source or Master Mix**:
-  - Reacts to **OBS Master Mix** (Tracks 1–6) out of the box, or bind directly to any individual OBS audio source (Spotify/Desktop Audio, Mic, Media Source, Application Audio Capture) via lock-free SPSC audio capture and a 1024-point real-time FFT + spectral-flux beat detector.
+  - Reacts to **OBS Master Mix** (Tracks 1–6) out of the box, or bind directly to any individual OBS audio source (Spotify/Desktop Audio, Mic, Media Source, Application Audio Capture / macOS Audio Capture) via lock-free SPSC audio capture and a 1024-point real-time FFT + spectral-flux beat detector.
 - **Custom Logo PNG Overlays & 7 Procedural Shapes**:
   - Drag and drop `.png`, `.webp`, `.jpg`, `.bmp`, or `.tga` logos directly onto the **SonicMorph** dock (decoded asynchronously off the render thread for zero frame hitches).
   - Alpha-derived neon rim glow, 6 reactive animations (`Pulse & Glow`, `Pulse Only`, `Float Orbit`, `Beat Bounce`, `Beat Spin`, `Static`), and 3 blend modes (`Normal`, `Additive`, `Screen`).
@@ -27,15 +27,42 @@
 
 ---
 
-## NVIDIA RTX 30 / RTX 40 Optimization Notes
+## GPU & Encoder Optimization (NVIDIA RTX 30/40 & Apple Silicon)
 
-SonicMorph is engineered specifically so gaming, **NVENC** (7th/8th-gen H.264 / HEVC / AV1), **NVIDIA Broadcast**, and **Windows Hardware-Accelerated GPU Scheduling (HAGS)** run without rendering lag or encoder overload:
+SonicMorph is engineered so gaming, **NVENC** (7th/8th-gen H.264 / HEVC / AV1), **Apple VideoToolbox**, **NVIDIA Broadcast**, and **Windows HAGS** run without rendering lag or encoder overload:
 
-- **Strict Direct3D 11 HLSL SM 4.0 Shaders (`vs_4_0` / `ps_4_0`)**: Smooth analytical SDFs and harmonic domain warps avoid high-frequency static noise that inflates H.264/HEVC/AV1 bitrate.
+- **Cross-Platform Shaders (D3D11 SM 4.0 + OpenGL 4.1 Core + Metal)**: Smooth analytical SDFs and harmonic domain warps avoid high-frequency static noise that inflates video bitrate.
 - **Tiny VRAM Footprint (< 35 MB)**: Pre-allocated ping-pong `gs_texrender_t` targets + a single `256×2` `GS_R32F` dynamic audio texture (2 KB). Zero `gs_stagesurface` GPU→CPU readbacks and zero per-frame allocations.
 - **Configurable Render Scale**: Defaults to `75%` internal scale (crisp on 1080p/1440p canvases at almost half the pixel fill), with `50%` and `100%` options plus optional **HDR 16F** (`GS_CS_709_EXTENDED`).
-- **RTX Low-Load Mode**: Single toggle in **Audio & GPU** disables extra feedback passes and trims shader ALU for maximum headroom under 95%+ GPU game load.
-- **Idle Short-Circuiting**: Automatically skips GPU shader passes when the source is hidden or on an inactive scene.
+- **Low-Load Mode**: Single toggle in **Audio & GPU** disables extra feedback passes and trims shader ALU for maximum headroom under heavy GPU load.
+- **Idle Short-Circuiting**: Automatically pauses background DSP/morph ticks when the source is hidden and not being previewed.
+
+---
+
+## Installation (macOS Universal — Apple Silicon & Intel, OBS Studio 33+)
+
+> **Requirement**: OBS Studio **33.0.0 or newer** on macOS 13.0 (Ventura) or newer (Universal binary for **Apple Silicon M1/M2/M3/M4** and **Intel x86_64**).
+
+### Option 1: macOS Installer `.pkg` (Recommended)
+
+1. Download **`obs-sonicmorph-<version>-macos-universal.pkg`** from the [Releases](https://github.com/der12300/obs-sonicmorph/releases) page.
+2. Close **OBS Studio**.
+3. Open the `.pkg` installer:
+   - Because personal open-source builds are ad-hoc signed (not Apple-notarized), macOS Gatekeeper may warn that the developer cannot be verified.
+   - **To open**: Control-click (right-click) the `.pkg` → **Open**, or click **Done** and go to **System Settings → Privacy & Security** → scroll down and click **Open Anyway**.
+4. Follow the installer wizard — it installs `obs-sonicmorph.plugin` into `~/Library/Application Support/obs-studio/plugins/`.
+
+### Option 2: Portable `.zip` Bundle
+
+1. Download **`obs-sonicmorph-<version>-macos-universal.zip`** from the [Releases](https://github.com/der12300/obs-sonicmorph/releases) page and unzip it.
+2. Move **`obs-sonicmorph.plugin`** into:
+   ```text
+   ~/Library/Application Support/obs-studio/plugins/obs-sonicmorph.plugin
+   ```
+3. If macOS quarantines the downloaded bundle, clear the quarantine attribute in Terminal:
+   ```bash
+   xattr -dr com.apple.quarantine "$HOME/Library/Application Support/obs-studio/plugins/obs-sonicmorph.plugin"
+   ```
 
 ---
 
@@ -52,7 +79,7 @@ SonicMorph is engineered specifically so gaming, **NVENC** (7th/8th-gen H.264 / 
    - **Portable OBS Studio 33+**: click **Browse** and select your portable OBS root folder (containing `portable_mode.txt` or `user.ini`). Files install to `<portable-obs>\plugins\obs-sonicmorph\...`.
    - Legacy `Program Files\obs-studio\obs-plugins\64bit\` and old `bin\64bit\` files from older layouts are cleaned up automatically.
 
-> **Windows SmartScreen Note**: Open-source builds are not code-signed with a commercial Authenticode certificate, so Windows Defender SmartScreen may display *"Windows protected your PC"*. Click **More info → Run anyway**, verify the file hash against **`CHECKSUMS.txt`** on the release page (`Get-FileHash <file> -Algorithm SHA256`), or use the portable `.zip` package below.
+> **Windows SmartScreen Note**: Open-source builds are not code-signed with a commercial Authenticode certificate, so Windows Defender SmartScreen may display *"Windows protected your PC"*. Click **More info → Run anyway**, verify the file hash against **`SHA256SUMS.txt`** on the release page (`Get-FileHash <file> -Algorithm SHA256`), or use the portable `.zip` package below.
 
 ### Option 2: Portable / Manual ZIP
 
@@ -74,7 +101,7 @@ SonicMorph is engineered specifically so gaming, **NVENC** (7th/8th-gen H.264 / 
            └── en-US.ini
    ```
 
-### First-Time Setup in OBS Studio 33+
+### First-Time Setup in OBS Studio 33+ (Windows & macOS)
 
 1. Launch OBS Studio.
 2. In the **Sources** dock, click **`+`** → **SonicMorph Sound-Reactive Screen**.
@@ -113,6 +140,18 @@ Quick example (**OBS Studio → Raw** sub-action in Streamer.bot):
 ---
 
 ## Building Locally
+
+### macOS Universal (`arm64` + `x86_64`, OBS Studio 33+)
+
+**Prerequisites**:
+- macOS with Xcode 26.5+ (macOS 26.5 SDK) and CMake 3.28+
+
+```bash
+./.github/scripts/build-macos.sh --local
+./.github/scripts/package-macos.sh
+```
+
+Packaged outputs (`obs-sonicmorph-<version>-macos-universal.pkg`, `.zip`, and `CHECKSUMS-macos.txt`) are written to `release/packages/`.
 
 ### Windows x64 (Full OBS Studio 33+ Plugin + Installer)
 
