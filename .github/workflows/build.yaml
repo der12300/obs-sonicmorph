@@ -84,40 +84,110 @@ jobs:
         with:
           name: obs-sonicmorph-windows-x64
           path: |
-            release/packages/*.exe
-            release/packages/*.zip
+            release/packages/*windows-x64*.exe
+            release/packages/*windows-x64*.zip
             release/packages/CHECKSUMS.txt
           if-no-files-found: error
 
+  macos-build:
+    name: macOS Universal Build & Package (OBS 33+)
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26.5+
+        run: |
+          if [[ -d /Applications/Xcode_26.5.app/Contents/Developer ]]; then
+            sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
+          else
+            LATEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
+            if [[ -n "$LATEST_XCODE" ]]; then
+              sudo xcode-select --switch "${LATEST_XCODE}/Contents/Developer"
+            fi
+          fi
+          xcodebuild -version
+          echo "SDK version: $(xcrun --sdk macosx --show-sdk-platform-version)"
+
+      - name: Validate shaders, uniforms, locales, and manifests
+        run: python3 tools/validate_shaders_and_locales.py
+
+      - name: Cache OBS 33 macOS dependencies (.deps)
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: ${{ runner.os }}-obs33-universal-deps-${{ hashFiles('buildspec.json') }}
+          restore-keys: |
+            ${{ runner.os }}-obs33-universal-deps-
+
+      - name: Build, test, and verify macOS Universal plugin (.plugin + .pkg)
+        run: bash ./.github/scripts/build-macos.sh -c RelWithDebInfo
+
+      - name: Package macOS Universal installer (.pkg), portable (.zip), and checksums
+        run: bash ./.github/scripts/package-macos.sh -c RelWithDebInfo
+
+      - name: Upload macOS Universal release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-sonicmorph-macos-universal
+          path: |
+            release/packages/*macos-universal*.pkg
+            release/packages/*macos-universal*.zip
+            release/packages/CHECKSUMS-macos.txt
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Multi-Platform GitHub Release
+    needs: [linux-core-tests, windows-build, macos-build]
+    if: >-
+      startsWith(github.ref, 'refs/tags/') ||
+      (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Merge SHA-256 checksums
+        run: |
+          cat release-artifacts/CHECKSUMS*.txt > release-artifacts/SHA256SUMS.txt
+          rm -f release-artifacts/CHECKSUMS*.txt
+          cat release-artifacts/SHA256SUMS.txt
+
       - name: Resolve release tag
         id: release_meta
-        if: >-
-          startsWith(github.ref, 'refs/tags/') ||
-          (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
         env:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          if ($env:GITHUB_REF -like 'refs/tags/*') {
-            $tag = $env:GITHUB_REF_NAME
-          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_RELEASE_TAG)) {
-            $tag = $env:INPUT_RELEASE_TAG.Trim()
-          } else {
-            $spec = Get-Content -Raw -Path 'buildspec.json' | ConvertFrom-Json
-            $tag = "v$($spec.version)"
-          }
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ -n "$INPUT_RELEASE_TAG" ]]; then
+            tag="$INPUT_RELEASE_TAG"
+          else
+            ver="$(python3 -c 'import json; print(json.load(open("buildspec.json"))["version"])')"
+            tag="v${ver}"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
-        if: >-
-          startsWith(github.ref, 'refs/tags/') ||
-          (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
-          name: SonicMorph ${{ steps.release_meta.outputs.tag }} (OBS Studio 33+)
+          name: SonicMorph ${{ steps.release_meta.outputs.tag }} (OBS Studio 33+ — Windows & macOS)
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            release/packages/*.exe
-            release/packages/*.zip
-            release/packages/CHECKSUMS.txt
+            release-artifacts/*.exe
+            release-artifacts/*.pkg
+            release-artifacts/*.zip
+            release-artifacts/SHA256SUMS.txt

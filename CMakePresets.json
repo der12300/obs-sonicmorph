@@ -68,6 +68,39 @@
       }
     },
     {
+      "name": "macos",
+      "displayName": "macOS Universal (OBS 33+)",
+      "description": "Configure SonicMorph OBS Studio 33+ Universal plugin (Apple Silicon arm64 + Intel x86_64) and C++17 unit tests on macOS 13.0+",
+      "inherits": "template",
+      "binaryDir": "${sourceDir}/build_macos",
+      "generator": "Xcode",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "ENABLE_FRONTEND_API": true,
+        "ENABLE_QT": true,
+        "BUILD_OBS_PLUGIN": true,
+        "BUILD_TESTS": true,
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
+        "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
+        "CODESIGN_IDENTITY": "$penv{CODESIGN_IDENT}",
+        "CODESIGN_TEAM": "$penv{CODESIGN_TEAM}",
+        "CMAKE_COMPILE_WARNING_AS_ERROR": false
+      }
+    },
+    {
+      "name": "macos-ci",
+      "displayName": "macOS Universal CI (Warnings as Errors)",
+      "description": "CI configuration for SonicMorph Universal binary on macOS 13.0+ with warnings treated as errors",
+      "inherits": "macos",
+      "cacheVariables": {
+        "CMAKE_COMPILE_WARNING_AS_ERROR": true
+      }
+    },
+    {
       "name": "linux-core-tests",
       "displayName": "Linux Core Unit Tests",
       "description": "Build and test pure C++17 core DSP, MorphDirector, and SettingsModel on Linux without OBS/Qt",
@@ -121,6 +154,28 @@
       }
     },
     {
+      "name": "macos",
+      "displayName": "macOS Universal (RelWithDebInfo)",
+      "configurePreset": "macos",
+      "configuration": "RelWithDebInfo",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
+      "name": "macos-ci",
+      "displayName": "macOS Universal CI (RelWithDebInfo)",
+      "configurePreset": "macos-ci",
+      "configuration": "RelWithDebInfo",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
       "name": "linux-core-tests",
       "displayName": "Linux Core Unit Tests",
       "configurePreset": "linux-core-tests",
@@ -169,6 +224,32 @@
         "type": "equals",
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
+      }
+    },
+    {
+      "name": "macos",
+      "configurePreset": "macos",
+      "configuration": "RelWithDebInfo",
+      "output": {
+        "outputOnFailure": true
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
+      "name": "macos-ci",
+      "configurePreset": "macos-ci",
+      "configuration": "RelWithDebInfo",
+      "output": {
+        "outputOnFailure": true
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
       }
     },
     {
