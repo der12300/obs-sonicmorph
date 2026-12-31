@@ -52,14 +52,29 @@ function(_setup_obs_studio)
     set(_is_fresh --fresh)
   endif()
 
+  set(_build_tool_args "")
   if(OS_WINDOWS)
     set(_cmake_generator "${CMAKE_GENERATOR}")
     set(_cmake_arch -A "${arch},version=${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
-    set(_cmake_extra "-DCMAKE_SYSTEM_VERSION=${CMAKE_SYSTEM_VERSION}" "-DENABLE_SCRIPTING:BOOL=OFF" "-DENABLE_BROWSER:BOOL=OFF")
+    set(
+      _cmake_extra
+      "-DCMAKE_SYSTEM_VERSION=${CMAKE_SYSTEM_VERSION}"
+      "-DENABLE_SCRIPTING:BOOL=OFF"
+      "-DENABLE_BROWSER:BOOL=OFF"
+      "-DCMAKE_COMPILE_WARNING_AS_ERROR:BOOL=OFF"
+      "-DCMAKE_C_FLAGS=/wd4244"
+    )
   elseif(OS_MACOS)
     set(_cmake_generator "Xcode")
     set(_cmake_arch "-DCMAKE_OSX_ARCHITECTURES:STRING=arm64;x86_64")
-    set(_cmake_extra "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" "-DENABLE_SCRIPTING:BOOL=OFF" "-DENABLE_BROWSER:BOOL=OFF")
+    set(
+      _cmake_extra
+      "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
+      "-DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH:STRING=NO"
+      "-DENABLE_SCRIPTING:BOOL=OFF"
+      "-DENABLE_BROWSER:BOOL=OFF"
+    )
+    set(_build_tool_args -- ONLY_ACTIVE_ARCH=NO "ARCHS=arm64 x86_64")
   endif()
 
   message(STATUS "Configure ${label} (${arch})")
@@ -78,7 +93,7 @@ function(_setup_obs_studio)
   if(NOT DEFINED ENV{CI} AND NOT SKIP_OBS_DEBUG_BUILD)
     message(STATUS "Build ${label} (Debug - ${arch})")
     execute_process(
-      COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Debug --parallel
+      COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Debug --parallel ${_build_tool_args}
       WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
       RESULT_VARIABLE _process_result
       COMMAND_ERROR_IS_FATAL ANY
@@ -88,7 +103,7 @@ function(_setup_obs_studio)
 
   message(STATUS "Build ${label} (Release - ${arch})")
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Release --parallel
+    COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Release --parallel ${_build_tool_args}
     WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
     RESULT_VARIABLE _process_result
     COMMAND_ERROR_IS_FATAL ANY
