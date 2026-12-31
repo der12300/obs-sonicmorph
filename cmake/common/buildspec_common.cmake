@@ -48,11 +48,86 @@ endfunction()
 
 # _setup_obs_studio: Create obs-studio build project, then build libobs and obs-frontend-api
 function(_setup_obs_studio)
+  set(_obs_stamp "${dependencies_dir}/.obs_built_${_obs_version}_${arch}")
+  if(EXISTS "${_obs_stamp}" AND EXISTS "${dependencies_dir}/lib/cmake/libobs/libobsConfig.cmake")
+    message(STATUS "OBS ${label} (${_obs_version} - ${arch}) already built in cache - skipping")
+    return()
+  endif()
+
   if(NOT libobs_DIR)
     set(_is_fresh --fresh)
   endif()
 
-  set(_build_tool_args "")
+  if(OS_MACOS AND arch STREQUAL "universal")
+    # OBS Studio 33.0.0 uses CMake OBJECT libraries (libobs-core-modules, libobs-version)
+    # which Xcode cannot compile multi-arch in a single pass. Build arm64 and x86_64
+    # slices separately and lipo-merge the installed binaries into true Universal artifacts.
+    foreach(_slice IN ITEMS arm64 x86_64)
+      if(_slice STREQUAL "arm64")
+        set(_slice_prefix "${dependencies_dir}")
+      else()
+        set(_slice_prefix "${dependencies_dir}/_obs_${_slice}")
+        file(REMOVE_RECURSE "${_slice_prefix}")
+      endif()
+
+      message(STATUS "Configure ${label} (${_slice})")
+      execute_process(
+        COMMAND
+          "${CMAKE_COMMAND}" -S "${dependencies_dir}/${_obs_destination}" -B
+          "${dependencies_dir}/${_obs_destination}/build_${_slice}" -G "Xcode"
+          "-DCMAKE_OSX_ARCHITECTURES:STRING=${_slice}"
+          "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
+          "-DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH:STRING=NO"
+          -DOBS_CMAKE_VERSION:STRING=3.0.0 -DENABLE_PLUGINS:BOOL=OFF -DENABLE_FRONTEND:BOOL=OFF
+          -DENABLE_SCRIPTING:BOOL=OFF -DENABLE_BROWSER:BOOL=OFF
+          -DOBS_VERSION_OVERRIDE:STRING=${_obs_version}
+          "-DCMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}" --fresh
+        RESULT_VARIABLE _process_result
+        COMMAND_ERROR_IS_FATAL ANY
+      )
+      message(STATUS "Build ${label} (Release - ${_slice})")
+      execute_process(
+        COMMAND
+          "${CMAKE_COMMAND}" --build "build_${_slice}" --target obs-frontend-api --config Release --parallel --
+          ONLY_ACTIVE_ARCH=NO "ARCHS=${_slice}"
+        WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
+        RESULT_VARIABLE _process_result
+        COMMAND_ERROR_IS_FATAL ANY
+      )
+      message(STATUS "Install ${label} (Release - ${_slice})")
+      execute_process(
+        COMMAND
+          "${CMAKE_COMMAND}" --install "build_${_slice}" --component Development --config Release --prefix
+          "${_slice_prefix}"
+        WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
+        RESULT_VARIABLE _process_result
+        COMMAND_ERROR_IS_FATAL ANY
+      )
+    endforeach()
+
+    message(STATUS "Merging arm64 + x86_64 slices into Universal libobs & obs-frontend-api via lipo")
+    foreach(_rel_bin IN ITEMS "Frameworks/libobs.framework/libobs" "lib/obs-frontend-api.dylib")
+      set(_arm_path "${dependencies_dir}/${_rel_bin}")
+      set(_x64_path "${dependencies_dir}/_obs_x86_64/${_rel_bin}")
+      if(EXISTS "${_arm_path}" AND EXISTS "${_x64_path}")
+        get_filename_component(_arm_real "${_arm_path}" REALPATH)
+        get_filename_component(_x64_real "${_x64_path}" REALPATH)
+        execute_process(
+          COMMAND /usr/bin/lipo -create "${_arm_real}" "${_x64_real}" -output "${_arm_real}.universal"
+          COMMAND_ERROR_IS_FATAL ANY
+        )
+        file(RENAME "${_arm_real}.universal" "${_arm_real}")
+        execute_process(COMMAND /usr/bin/lipo -info "${_arm_real}")
+      else()
+        message(FATAL_ERROR "Expected OBS slice binary missing: ${_arm_path} or ${_x64_path}")
+      endif()
+    endforeach()
+
+    file(REMOVE_RECURSE "${dependencies_dir}/_obs_x86_64")
+    file(WRITE "${_obs_stamp}" "ok\n")
+    return()
+  endif()
+
   if(OS_WINDOWS)
     set(_cmake_generator "${CMAKE_GENERATOR}")
     set(_cmake_arch -A "${arch},version=${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
@@ -66,15 +141,13 @@ function(_setup_obs_studio)
     )
   elseif(OS_MACOS)
     set(_cmake_generator "Xcode")
-    set(_cmake_arch "-DCMAKE_OSX_ARCHITECTURES:STRING=arm64;x86_64")
+    set(_cmake_arch "-DCMAKE_OSX_ARCHITECTURES:STRING=${CMAKE_OSX_ARCHITECTURES}")
     set(
       _cmake_extra
       "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
-      "-DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH:STRING=NO"
       "-DENABLE_SCRIPTING:BOOL=OFF"
       "-DENABLE_BROWSER:BOOL=OFF"
     )
-    set(_build_tool_args -- ONLY_ACTIVE_ARCH=NO "ARCHS=arm64 x86_64")
   endif()
 
   message(STATUS "Configure ${label} (${arch})")
@@ -93,7 +166,7 @@ function(_setup_obs_studio)
   if(NOT DEFINED ENV{CI} AND NOT SKIP_OBS_DEBUG_BUILD)
     message(STATUS "Build ${label} (Debug - ${arch})")
     execute_process(
-      COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Debug --parallel ${_build_tool_args}
+      COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Debug --parallel
       WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
       RESULT_VARIABLE _process_result
       COMMAND_ERROR_IS_FATAL ANY
@@ -103,7 +176,7 @@ function(_setup_obs_studio)
 
   message(STATUS "Build ${label} (Release - ${arch})")
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Release --parallel ${_build_tool_args}
+    COMMAND "${CMAKE_COMMAND}" --build build_${arch} --target obs-frontend-api --config Release --parallel
     WORKING_DIRECTORY "${dependencies_dir}/${_obs_destination}"
     RESULT_VARIABLE _process_result
     COMMAND_ERROR_IS_FATAL ANY
@@ -128,6 +201,7 @@ function(_setup_obs_studio)
     COMMAND_ERROR_IS_FATAL ANY
   )
   message(STATUS "Install ${label} (${arch}) - done")
+  file(WRITE "${_obs_stamp}" "ok\n")
 endfunction()
 
 # _check_dependencies: Fetch and extract pre-built OBS build dependencies
